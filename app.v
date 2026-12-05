@@ -1,0 +1,1791 @@
+// The window and the tabs: Search's Browser/Tab/Side, on GTK3.
+module main
+
+import json2
+
+const style_css = $embed_file('shared/style.css').to_string()
+const light_css = $embed_file('shared/light.css').to_string()
+const dark_css = $embed_file('shared/dark.css').to_string()
+
+@[heap]
+struct Tab {
+mut:
+	id         u64
+	url        string
+	title      string
+	pinned     bool
+	private    bool
+	view       voidptr // its WebKitWebView, a ref of ours; nil until selected, and while asleep
+	icon       voidptr // its GdkPixbuf, a ref of ours
+	asked_icon bool
+	used       u64
+	group      int    // its Group's id, 0 for none
+	original   string // the address before Translate Page, for Show Original
+}
+
+fn (t &Tab) name() string {
+	if t.title != '' {
+		return t.title
+	}
+	return if t.url != '' { bare(t.url) } else { 'New tab' }
+}
+
+@[heap]
+struct Space {
+mut:
+	name    string
+	tabs    []&Tab
+	active  u64
+	split_l u64 // the split's two tabs, 0 when there is none
+	split_r u64
+	right   bool
+	groups  []Group
+}
+
+enum Mode {
+	address
+	tabs
+}
+
+struct Held {
+	view voidptr
+	url  string
+}
+
+// A sign-in the page sent, waiting for the page to move on.
+struct Pending {
+	tab  u64
+	host string
+	user string
+	pass string
+}
+
+@[heap]
+struct App {
+mut:
+	window          voidptr
+	css             voidptr
+	frame           voidptr
+	side            voidptr // an event box holding box.side, so it can be told the pointer left
+	side_box        voidptr
+	page_side       voidptr
+	hall            voidptr // under the strip: the sheet, and over it the column when it hides
+	sheet           voidptr // the page's card, or edge to edge its plain box
+	stage           voidptr
+	edge            voidptr // the 6 px strip that brings a hidden column back
+	newtab          voidptr
+	pin_drop        voidptr // "Drop here to pin", while a tab is carried and there are no pins
+	pins            voidptr
+	rows            voidptr
+	pill            voidptr
+	pill_label      voidptr
+	space_label     voidptr
+	strip           voidptr
+	chips           voidptr
+	stack           voidptr
+	wall            voidptr
+	wall_css        voidptr
+	field           voidptr
+	entry           voidptr
+	site            voidptr
+	hits            voidptr
+	panel           voidptr
+	panel_list      voidptr
+	find            voidptr
+	find_entry      voidptr
+	find_count      voidptr
+	offer           voidptr
+	offer_label     voidptr
+	offer_yes       voidptr
+	peek_card       voidptr
+	peek_host       voidptr
+	tiles           voidptr
+	keyword_list    voidptr
+	keyword_word    voidptr
+	keyword_where   voidptr
+	keyword_why     voidptr
+	split_paned     voidptr
+	float_win       voidptr
+	context         voidptr
+	private_context voidptr
+	shield_filter   voidptr
+	spaces          []&Space
+	space           int
+	next            u64
+	closed          []SavedTab
+	settings        Settings
+	history         []Visit
+	bookmarks       []Bookmark
+	hidden          map[string][]Hidden
+	downloads       []Download
+	system_dark     bool
+	full            bool // the window is in full screen
+	saving          bool
+	laid            bool
+	hit_list        []Hit
+	mode            Mode
+	typed           string
+	quiet           bool
+	filter_settled  bool
+	held            []Held
+	reading         []u64
+	dusk_paused     bool
+	floating        u64
+	panel_open      string
+	site_host       string
+	note_serial     uint
+	offering        bool
+	vault_pending   Pending
+	save_offer      Pending
+	clip_pass       string
+	blur_region     []i64
+	next_group      int
+	dragging        u64 // the tab being carried, 0 when none
+	drop            Drop
+	editing         int // the group whose name is being typed
+	draft           string
+	naming          bool
+	name_entry      voidptr
+	peek            &Tab = unsafe { nil } // the peek's page, a tab held outside every row
+	peek_from       u64
+	wall_shown      string
+	side_key        string
+	tile_icons      map[string]voidptr
+	tile_asked      []string
+	tile_adding     bool
+	tile_from       string
+	tile_to         string
+	exts            []&Ext
+	ext_token       string
+	ext_context     voidptr // extensions' own pages' WebKitWebContext
+	ext_areas       map[string]&Area
+	ext_ports       map[string]Port
+	ext_busy        []string // store ids being fetched
+	ext_done        chan Fetched
+	popup           &Popup = unsafe { nil }
+	ext_bar         voidptr // pinned extensions' buttons beside the extensions door
+	ext_strip       voidptr // and across the top, before +
+}
+
+fn tab(id u64) ?&Tab {
+	if app.peek != unsafe { nil } && app.peek.id == id {
+		return app.peek
+	}
+	for s in app.spaces {
+		for t in s.tabs {
+			if t.id == id {
+				return t
+			}
+		}
+	}
+	return none
+}
+
+fn cur() &Space {
+	return app.spaces[app.space]
+}
+
+// Pins first, then the rest, as the column shows them.
+fn order_of(s &Space) []u64 {
+	mut ids := s.tabs.filter(it.pinned).map(it.id)
+	ids << s.tabs.filter(!it.pinned).map(it.id)
+	return ids
+}
+
+fn order() []u64 {
+	return order_of(cur())
+}
+
+fn tmpl() string {
+	return template(app.settings.engine, app.settings.custom_engine)
+}
+
+fn build() {
+	// The window, with an empty title bar: the lights live in the column.
+	window := C.gtk_window_new(C.GTK_WINDOW_TOPLEVEL)
+	app.window = window
+	C.gtk_window_set_title(window, c'Jñānadvāra')
+	C.gtk_window_set_default_size(window, 1280, 820)
+	// See-through where the CSS says so (Glass), which needs alpha before the window is realized.
+	visual := C.gdk_screen_get_rgba_visual(C.gdk_screen_get_default())
+	if visual != unsafe { nil } {
+		C.gtk_widget_set_visual(window, visual)
+	}
+	C.gtk_widget_set_app_paintable(window, 1)
+	C.gtk_window_set_titlebar(window, hbox(0))
+	add_class(window, 'search')
+	app.css = C.gtk_css_provider_new()
+	C.gtk_style_context_add_provider_for_screen(C.gdk_screen_get_default(), app.css,
+		C.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+	// The column, in an event box: hidden by side_hides, it is told when the pointer leaves.
+	side := vbox(0)
+	app.side_box = side
+	add_class(side, 'side')
+	C.gtk_widget_set_size_request(side, 176, -1)
+	app.side = C.gtk_event_box_new()
+	add_class(app.side, 'hold')
+	C.gtk_container_add(app.side, side)
+	C.gtk_widget_add_events(app.side, C.GDK_LEAVE_NOTIFY_MASK)
+	drag := C.gtk_event_box_new()
+	add_class(drag, 'drag')
+	band := hbox(0)
+	pack(band, lights(), false, 0)
+	pack(band, helm(), false, 0)
+	C.gtk_container_add(drag, band)
+	C.gtk_widget_set_size_request(drag, -1, 52)
+	pack(side, drag, false, 0)
+	app.pins = C.gtk_flow_box_new()
+	add_class(app.pins, 'pins')
+	C.gtk_flow_box_set_selection_mode(app.pins, C.GTK_SELECTION_NONE)
+	C.gtk_flow_box_set_max_children_per_line(app.pins, 8)
+	C.gtk_flow_box_set_homogeneous(app.pins, 0)
+	C.gtk_widget_set_valign(app.pins, C.GTK_ALIGN_START)
+	pack(side, app.pins, false, 0)
+	app.pin_drop = C.gtk_label_new(c'Drop here to pin')
+	add_class(app.pin_drop, 'pindrop')
+	C.gtk_widget_set_no_show_all(app.pin_drop, 1)
+	pack(side, app.pin_drop, false, 0)
+	app.rows = C.gtk_list_box_new()
+	add_class(app.rows, 'rows')
+	C.gtk_list_box_set_selection_mode(app.rows, C.GTK_SELECTION_NONE)
+	column := vbox(0)
+	pack(column, app.rows, false, 0)
+	newtab := C.gtk_button_new()
+	app.newtab = newtab
+	add_class(newtab, 'newtab')
+	C.gtk_widget_set_can_focus(newtab, 0)
+	newtab_line := hbox(10)
+	pack(newtab_line, drawn('plus', 12), false, 0)
+	pack(newtab_line, label('New tab'), false, 0)
+	C.gtk_widget_set_halign(newtab_line, C.GTK_ALIGN_START)
+	C.gtk_container_add(newtab, newtab_line)
+	pack(column, newtab, false, 0)
+	pack(side, scrolled(column), true, 0)
+	app.pill = hbox(6)
+	add_class(app.pill, 'pill')
+	pack(app.pill, drawn('download', 12), false, 0)
+	app.pill_label = title_label('')
+	pack(app.pill, app.pill_label, true, 0)
+	C.gtk_widget_set_no_show_all(app.pill, 1)
+	pack(side, app.pill, false, 0)
+	foot := hbox(0)
+	add_class(foot, 'foot')
+	door := icon_button('settings', 15, 'door')
+	C.gtk_widget_set_tooltip_text(door, c'Settings')
+	pack(foot, door, false, 0)
+	app.space_label = C.gtk_label_new(c'')
+	add_class(app.space_label, 'space')
+	pack(foot, app.space_label, false, 0)
+	ext_door := icon_button('puzzle', 15, 'door')
+	C.gtk_widget_set_tooltip_text(ext_door, c'Extensions')
+	C.gtk_box_pack_end(foot, ext_door, 0, 0, 0)
+	app.ext_bar = hbox(2)
+	C.gtk_box_pack_end(foot, app.ext_bar, 0, 0, 0)
+	C.gtk_box_pack_end(side, foot, 0, 0, 0)
+
+	// The page side: the strip (tabs across the top), then the stage.
+	page_side := vbox(0)
+	app.page_side = page_side
+	add_class(page_side, 'main')
+	app.strip = hbox(0)
+	add_class(app.strip, 'strip')
+	strip_drag := C.gtk_event_box_new()
+	C.gtk_container_add(strip_drag, lights())
+	pack(app.strip, strip_drag, false, 0)
+	app.chips = hbox(0)
+	pack(app.strip, app.chips, false, 0)
+	app.ext_strip = hbox(2)
+	pack(app.strip, app.ext_strip, false, 0)
+	plus := icon_button('plus', 13, 'plus')
+	pack(app.strip, plus, false, 0)
+	strip_rest := C.gtk_event_box_new()
+	pack(app.strip, strip_rest, true, 0)
+	pack(app.strip, helm(), false, 0)
+	C.gtk_widget_set_no_show_all(app.strip, 1)
+	pack(page_side, app.strip, false, 0)
+
+	overlay := C.gtk_overlay_new()
+	app.stage = overlay
+	add_class(overlay, 'stage')
+	app.stack = C.gtk_stack_new()
+	add_class(app.stack, 'pages')
+	C.gtk_stack_set_transition_type(app.stack, C.GTK_STACK_TRANSITION_TYPE_NONE)
+	app.wall = vbox(0)
+	add_class(app.wall, 'wall')
+	C.gtk_stack_add_named(app.stack, app.wall, c'blank')
+	C.gtk_container_add(overlay, app.stack)
+	// The stage in its sheet (the page's card), and the hall around it, which reaches the
+	// window's edges: that is where a hidden column comes back.
+	app.sheet = vbox(0)
+	add_class(app.sheet, 'sheet')
+	pack(app.sheet, overlay, true, 0)
+	app.hall = C.gtk_overlay_new()
+	C.gtk_container_add(app.hall, app.sheet)
+	pack(page_side, app.hall, true, 0)
+
+	// The Home tiles, on a blank tab under where the field sits.
+	app.tiles = C.gtk_flow_box_new()
+	add_class(app.tiles, 'tiles')
+	C.gtk_flow_box_set_selection_mode(app.tiles, C.GTK_SELECTION_NONE)
+	// Six to a line at the least too: one to a line would make the window that much taller.
+	C.gtk_flow_box_set_min_children_per_line(app.tiles, 6)
+	C.gtk_flow_box_set_max_children_per_line(app.tiles, 6)
+	C.gtk_flow_box_set_homogeneous(app.tiles, 1)
+	C.gtk_flow_box_set_column_spacing(app.tiles, 10)
+	C.gtk_flow_box_set_row_spacing(app.tiles, 10)
+	C.gtk_widget_set_halign(app.tiles, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_margin_top(app.tiles, 184)
+	C.gtk_widget_set_no_show_all(app.tiles, 1)
+	pack(app.wall, app.tiles, false, 0)
+
+	// The peek: a page over the page (Peek.swift). Under the field and the cards.
+	app.peek_card = vbox(0)
+	add_class(app.peek_card, 'peek')
+	C.gtk_widget_set_margin_top(app.peek_card, 12)
+	C.gtk_widget_set_margin_start(app.peek_card, 28)
+	C.gtk_widget_set_margin_end(app.peek_card, 28)
+	C.gtk_widget_set_margin_bottom(app.peek_card, 28)
+	peek_bar := hbox(6)
+	add_class(peek_bar, 'peekbar')
+	C.gtk_widget_set_size_request(peek_bar, -1, 40)
+	app.peek_host = label('')
+	pack(peek_bar, app.peek_host, true, 0)
+	peek_keep := flat_button('Open as Tab')
+	C.gtk_widget_set_valign(peek_keep, C.GTK_ALIGN_CENTER)
+	pack(peek_bar, peek_keep, false, 0)
+	peek_shut := icon_button('close', 14, 'peekx')
+	C.gtk_widget_set_valign(peek_shut, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_tooltip_text(peek_shut, c'Close (Esc)')
+	pack(peek_bar, peek_shut, false, 0)
+	pack(app.peek_card, peek_bar, false, 0)
+	C.gtk_widget_set_no_show_all(app.peek_card, 1)
+	C.gtk_overlay_add_overlay(overlay, app.peek_card)
+
+	// With side_hides, the strip at the window's edge that brings the column back.
+	app.edge = C.gtk_event_box_new()
+	C.gtk_event_box_set_visible_window(app.edge, 0)
+	C.gtk_widget_set_size_request(app.edge, 6, -1)
+	C.gtk_widget_set_halign(app.edge, C.GTK_ALIGN_START)
+	C.gtk_widget_add_events(app.edge, C.GDK_ENTER_NOTIFY_MASK)
+	C.gtk_widget_set_no_show_all(app.edge, 1)
+	C.gtk_overlay_add_overlay(app.hall, app.edge)
+
+	// The one field, over the page.
+	app.field = vbox(2)
+	add_class(app.field, 'card', 'field')
+	C.gtk_widget_set_size_request(app.field, 560, -1)
+	C.gtk_widget_set_halign(app.field, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_valign(app.field, C.GTK_ALIGN_START)
+	C.gtk_widget_set_margin_top(app.field, 96)
+	app.entry = C.gtk_entry_new()
+	C.gtk_entry_set_placeholder_text(app.entry, c'Search or enter address')
+	pack(app.field, app.entry, false, 0)
+	app.site = vbox(2)
+	add_class(app.site, 'site')
+	C.gtk_widget_set_no_show_all(app.site, 1)
+	pack(app.field, app.site, false, 0)
+	app.hits = C.gtk_list_box_new()
+	add_class(app.hits, 'hits')
+	C.gtk_list_box_set_selection_mode(app.hits, C.GTK_SELECTION_SINGLE)
+	pack(app.field, app.hits, false, 0)
+	C.gtk_widget_set_no_show_all(app.field, 1)
+	C.gtk_overlay_add_overlay(overlay, app.field)
+
+	// A card for the panels (history, bookmarks, downloads, passwords, settings).
+	app.panel = vbox(4)
+	add_class(app.panel, 'card', 'panel')
+	C.gtk_widget_set_size_request(app.panel, 620, 520)
+	C.gtk_widget_set_halign(app.panel, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_valign(app.panel, C.GTK_ALIGN_START)
+	C.gtk_widget_set_margin_top(app.panel, 64)
+	C.gtk_widget_set_no_show_all(app.panel, 1)
+	C.gtk_overlay_add_overlay(overlay, app.panel)
+
+	// Find on page, top right.
+	app.find = hbox(2)
+	add_class(app.find, 'find')
+	C.gtk_widget_set_halign(app.find, C.GTK_ALIGN_END)
+	C.gtk_widget_set_valign(app.find, C.GTK_ALIGN_START)
+	app.find_entry = C.gtk_entry_new()
+	C.gtk_entry_set_placeholder_text(app.find_entry, c'Find on page')
+	pack(app.find, app.find_entry, false, 0)
+	app.find_count = C.gtk_label_new(c'')
+	pack(app.find, app.find_count, false, 0)
+	find_prev := icon_button('up', 14, 'findprev')
+	find_next := icon_button('down', 14, 'findnext')
+	find_done := icon_button('close', 14, 'finddone')
+	pack(app.find, find_prev, false, 0)
+	pack(app.find, find_next, false, 0)
+	pack(app.find, find_done, false, 0)
+	C.gtk_widget_set_no_show_all(app.find, 1)
+	C.gtk_overlay_add_overlay(overlay, app.find)
+
+	// One-line offers, bottom centre ("Save password?", "Hidden: …").
+	app.offer = hbox(6)
+	add_class(app.offer, 'offer')
+	C.gtk_widget_set_halign(app.offer, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_valign(app.offer, C.GTK_ALIGN_END)
+	app.offer_label = C.gtk_label_new(c'')
+	pack(app.offer, app.offer_label, false, 0)
+	app.offer_yes = C.gtk_button_new_with_label(c'Save')
+	pack(app.offer, app.offer_yes, false, 0)
+	offer_no := C.gtk_button_new_with_label(c'Not now')
+	pack(app.offer, offer_no, false, 0)
+	C.gtk_widget_set_no_show_all(app.offer, 1)
+	C.gtk_overlay_add_overlay(overlay, app.offer)
+
+	app.frame = C.gtk_paned_new(C.GTK_ORIENTATION_HORIZONTAL)
+	add_class(app.frame, 'frame')
+	C.gtk_paned_pack1(app.frame, app.side, 0, 0)
+	C.gtk_paned_pack2(app.frame, page_side, 1, 0)
+	C.gtk_container_add(window, app.frame)
+
+	// Favicons are kept by WebKit; it has to be told where before any page exists.
+	app.context = C.webkit_web_context_get_default()
+	icons := home() + '/icons'
+	C.webkit_web_context_set_favicon_database_directory(app.context, cs(icons))
+	ext_init()
+
+	app.system_dark = C.search_prefers_dark() != 0
+	restore()
+	// The background goes on the whole screen's styles: behind the sidebar it paints the frame.
+	app.wall_css = C.gtk_css_provider_new()
+	C.gtk_style_context_add_provider_for_screen(C.gdk_screen_get_default(), app.wall_css,
+		C.GTK_STYLE_PROVIDER_PRIORITY_USER)
+
+	connect(drag, 'button-press-event', on_drag, unsafe { nil })
+	connect(strip_rest, 'button-press-event', on_drag, unsafe { nil })
+	connect(newtab, 'clicked', on_new_tab, unsafe { nil })
+	connect(plus, 'clicked', on_new_tab, unsafe { nil })
+	drop_site(newtab, 'end', 0)
+	drop_site(plus, 'end', 0)
+	drop_site(app.pins, 'pins', 0)
+	drop_site(app.pin_drop, 'pins', 0)
+	connect(peek_keep, 'clicked', on_peek_keep, unsafe { nil })
+	connect(peek_shut, 'clicked', on_peek_shut, unsafe { nil })
+	connect(app.edge, 'enter-notify-event', on_edge, unsafe { nil })
+	connect(app.side, 'leave-notify-event', on_side_leave, unsafe { nil })
+	connect(app.rows, 'row-activated', on_row_activated, unsafe { nil })
+	connect(app.rows, 'button-press-event', on_rows_press, unsafe { nil })
+	connect(door, 'clicked', on_door, unsafe { nil })
+	connect(ext_door, 'clicked', on_ext_door, unsafe { nil })
+	connect(app.frame, 'notify::position', on_frame_moved, unsafe { nil })
+	connect(offer_no, 'clicked', on_offer_no, unsafe { nil })
+	connect(app.offer_yes, 'clicked', on_offer_yes, unsafe { nil })
+	field_wire()
+	wire_find(find_prev, find_next, find_done)
+	page_prepare()
+
+	connect(window, 'key-press-event', on_key, unsafe { nil })
+	connect(window, 'delete-event', on_delete, unsafe { nil })
+	connect(window, 'destroy', on_destroy, unsafe { nil })
+	connect(window, 'window-state-event', on_window_state, unsafe { nil })
+	connect(app.stack, 'notify::visible-child', on_page_shown, unsafe { nil })
+
+	apply_theme()
+	C.gtk_widget_show_all(window)
+	apply_blur()
+	apply_layout()
+	// The divider goes where it was once the window has its size.
+	connect(window, 'size-allocate', on_size_allocate, unsafe { nil })
+	active := cur().active
+	show_tab(active)
+	if t := tab(active) {
+		if t.url == '' {
+			field_open(.address)
+		}
+	}
+	C.g_timeout_add_seconds(60, on_sleep_tick, unsafe { nil })
+	C.g_idle_add(on_ext_start, unsafe { nil })
+}
+
+// The three lights, as the Mac draws them, at the column's top.
+fn lights() voidptr {
+	b := hbox(0)
+	add_class(b, 'lights')
+	for i, name in ['close', 'min', 'max'] {
+		l := C.gtk_button_new()
+		add_class(l, 'light', name)
+		C.gtk_widget_set_tooltip_text(l, cs(['Close', 'Minimize', 'Zoom'][i]))
+		C.gtk_widget_set_can_focus(l, 0)
+		C.gtk_widget_set_valign(l, C.GTK_ALIGN_CENTER)
+		connect(l, 'clicked', on_light, ptr(u64(i)))
+		pack(b, l, false, 0)
+	}
+	return b
+}
+
+// Back, forward and reload (Search's helm): three doors after the lights, and at the
+// strip's far end. They do what the keys do.
+fn helm() voidptr {
+	b := hbox(4)
+	add_class(b, 'helm')
+	for i, name in ['back', 'forward', 'reload'] {
+		d := icon_button(name, 16, 'door')
+		add_class(d, 'helm')
+		C.gtk_widget_set_tooltip_text(d, cs(['Back', 'Forward', 'Reload'][i]))
+		C.gtk_widget_set_valign(d, C.GTK_ALIGN_CENTER)
+		connect(d, 'clicked', on_helm, ptr(u64(i)))
+		pack(b, d, false, 0)
+	}
+	return b
+}
+
+fn on_helm(_ voidptr, which voidptr) {
+	match num(which) {
+		0 { go_back() }
+		1 { go_forward() }
+		else { reload_active() }
+	}
+}
+
+fn go_back() {
+	v := view_of(active_id())
+	if v != unsafe { nil } {
+		C.webkit_web_view_go_back(v)
+	}
+}
+
+fn go_forward() {
+	v := view_of(active_id())
+	if v != unsafe { nil } {
+		C.webkit_web_view_go_forward(v)
+	}
+}
+
+fn on_light(_ voidptr, which voidptr) {
+	match num(which) {
+		0 { C.gtk_window_close(app.window) }
+		1 { C.gtk_window_iconify(app.window) }
+		else { toggle_maximized() }
+	}
+}
+
+fn toggle_maximized() {
+	if C.gtk_window_is_maximized(app.window) != 0 {
+		C.gtk_window_unmaximize(app.window)
+	} else {
+		C.gtk_window_maximize(app.window)
+	}
+}
+
+fn on_drag(_ voidptr, ev voidptr, _ voidptr) int {
+	mut button := u32(0)
+	C.gdk_event_get_button(ev, &button)
+	if button != 1 {
+		return 0
+	}
+	if C.gdk_event_get_event_type(ev) == C.GDK_2BUTTON_PRESS {
+		toggle_maximized()
+	} else {
+		mut x, mut y := 0.0, 0.0
+		C.gdk_event_get_root_coords(ev, &x, &y)
+		C.gtk_window_begin_move_drag(app.window, 1, int(x), int(y), C.gdk_event_get_time(ev))
+	}
+	return 1
+}
+
+fn on_new_tab(_ voidptr, _ voidptr) {
+	new_tab_and_field(false)
+}
+
+fn on_door(_ voidptr, _ voidptr) {
+	open_panel('settings')
+}
+
+fn on_row_activated(_ voidptr, row voidptr, _ voidptr) {
+	g := get_group(row)
+	if g != 0 {
+		toggle_group(g)
+	} else {
+		show_tab(get_id(row))
+	}
+}
+
+fn on_rows_press(lb voidptr, ev voidptr, _ voidptr) int {
+	mut button := u32(0)
+	C.gdk_event_get_button(ev, &button)
+	if button == 3 {
+		mut x, mut y := 0.0, 0.0
+		C.gdk_event_get_coords(ev, &x, &y)
+		row := C.gtk_list_box_get_row_at_y(lb, int(y))
+		if row != unsafe { nil } && get_group(row) != 0 {
+			group_menu(get_group(row), ev)
+			return 1
+		}
+		if row != unsafe { nil } {
+			tab_menu(get_id(row), ev)
+			return 1
+		}
+	}
+	return 0
+}
+
+// The divider is the column's width on the left; on the right, the page's.
+fn on_frame_moved(p voidptr, _ voidptr, _ voidptr) {
+	if C.gtk_widget_get_parent(app.side) != p {
+		return
+	}
+	right := app.settings.side_position == 'right'
+	total := C.gtk_widget_get_allocated_width(p)
+	if right && total <= 440 {
+		return
+	}
+	pos := C.gtk_paned_get_position(p)
+	width := if right { total - pos - 1 } else { pos }
+	w := if width < 176 {
+		176
+	} else if width > 440 {
+		440
+	} else {
+		width
+	}
+	if width != w {
+		C.gtk_paned_set_position(p, if right { total - w - 1 } else { w })
+	}
+	// Only a drag is remembered; the first layout's position isn't the person's.
+	if app.laid && visible(app.side) {
+		app.settings.side_width = w
+	}
+}
+
+fn on_size_allocate(_ voidptr, _ voidptr, _ voidptr) {
+	apply_blur()
+	if !app.laid {
+		place_divider()
+		C.g_idle_add(on_laid, unsafe { nil })
+	}
+}
+
+fn on_laid(_ voidptr) int {
+	app.laid = true
+	return 0
+}
+
+fn on_key(_ voidptr, ev &C.GdkEventKey, _ voidptr) int {
+	return gb(press(ev))
+}
+
+fn on_delete(_ voidptr, _ voidptr, _ voidptr) int {
+	save_now()
+	return 0
+}
+
+fn on_destroy(_ voidptr, _ voidptr) {
+	C.gtk_main_quit()
+}
+
+fn on_sleep_tick(_ voidptr) int {
+	sleep_idle()
+	return 1
+}
+
+// What came back from last time; no view is made until a tab is selected.
+fn restore() {
+	session := load_session()
+	mut next := u64(1)
+	app.next_group = 1
+	for s in session.spaces {
+		mut sp := &Space{
+			name:   s.name
+			groups: s.groups.filter(it.id > 0)
+		}
+		for g in sp.groups {
+			if g.id >= app.next_group {
+				app.next_group = g.id + 1
+			}
+		}
+		for t in s.tabs {
+			mut nt := blank_tab(next, t.url, t.title, t.pinned, false)
+			nt.group = t.group
+			sp.tabs << nt
+			next++
+		}
+		normalize(mut sp)
+		if sp.tabs.len > 0 {
+			i := if s.active < 0 || s.active >= sp.tabs.len { sp.tabs.len - 1 } else { s.active }
+			sp.active = sp.tabs[i].id
+		}
+		app.spaces << sp
+	}
+	if app.spaces.len == 0 {
+		app.spaces << &Space{
+			name: 'Home'
+		}
+	}
+	for mut s in app.spaces {
+		if s.tabs.len == 0 {
+			s.tabs << blank_tab(next, '', '', false, false)
+			s.active = next
+			next++
+		}
+	}
+	app.space = if session.space < 0 || session.space >= app.spaces.len {
+		app.spaces.len - 1
+	} else {
+		session.space
+	}
+	app.next = next
+	app.settings = load_settings()
+	app.history = load_history()
+	app.bookmarks = load_bookmarks()
+	app.hidden = load_hidden()
+	app.downloads = load_downloads()
+}
+
+fn blank_tab(id u64, url string, title string, pinned bool, private bool) &Tab {
+	return &Tab{
+		id:      id
+		url:     url
+		title:   title
+		pinned:  pinned
+		private: private
+		used:    now()
+	}
+}
+
+fn session_now() Session {
+	mut spaces := []SavedSpace{}
+	for s in app.spaces {
+		kept := s.tabs.filter(!it.private)
+		mut active := 0
+		for i, t in kept {
+			if t.id == s.active {
+				active = i
+			}
+		}
+		spaces << SavedSpace{
+			name:   s.name
+			active: active
+			groups: s.groups
+			tabs:   kept.map(SavedTab{it.url, it.title, it.pinned, it.group})
+		}
+	}
+	return Session{
+		space:  app.space
+		spaces: spaces
+	}
+}
+
+fn save_soon() {
+	if app.saving {
+		return
+	}
+	app.saving = true
+	C.g_timeout_add(500, on_save, unsafe { nil })
+}
+
+fn on_save(_ voidptr) int {
+	save_now()
+	return 0
+}
+
+fn save_now() {
+	app.saving = false
+	save('session.json', session_now())
+	save('settings.json', app.settings)
+	save('history.json', app.history)
+	save('bookmarks.json', app.bookmarks)
+	save('hidden.json', app.hidden)
+	save('downloads.json', app.downloads)
+}
+
+fn is_dark() bool {
+	return match app.settings.theme {
+		'dark' { true }
+		'light' { false }
+		else { app.system_dark }
+	}
+}
+
+fn apply_theme() {
+	dark := is_dark()
+	C.search_set_prefers_dark(gb(dark))
+	css := (if dark { dark_css } else { light_css }) + '\n' + style_css + more_css() + ext_css +
+		glass_css(dark) + card_css(dark)
+	C.gtk_css_provider_load_from_data(app.css, cs(css), css.len, unsafe { nil })
+	apply_blur()
+	ctx := C.gtk_widget_get_style_context(app.window)
+	if dark {
+		C.gtk_style_context_add_class(ctx, c'dark')
+	} else {
+		C.gtk_style_context_remove_class(ctx, c'dark')
+	}
+	dusk_all()
+}
+
+// What shared/style.css has no rules for yet: the 52 px band and its doors, group headings
+// and colours, the places a carried tab can be let go, the peek, the tiles, a column on the right.
+fn more_css() string {
+	mut css := '
+.lights { padding: 0 0 0 16px; }
+box.helm { margin-left: 11px; }
+.strip box.helm { margin-left: 4px; }
+button.door.helm:hover { color: @ink; }
+.rows row.group {
+  min-height: 24px; margin: 6px 10px 2px 10px; padding: 0 7px 0 11px;
+  border-radius: 9px; color: @muted; outline: none;
+}
+.rows row.group:hover { background-color: @hover; }
+.rows row.group label.title, button.chip.group label.title { font-size: 12.5px; font-weight: 500; color: @muted; }
+.rows row.group image { color: @muted; }
+.rows row.group entry, .chip.group entry {
+  min-height: 22px; padding: 0 6px; border: none; box-shadow: none; border-radius: 6px;
+  background-color: @wash; color: @ink; font-size: 12.5px;
+}
+.chip.group { min-height: 28px; padding: 0 8px 0 11px; margin-right: 2px; }
+label.dot { min-width: 8px; min-height: 8px; border-radius: 50%; font-size: 1px; padding: 0; }
+.rows row:drop(active) { box-shadow: inset 0 2px 0 @muted; }
+.rows row.group:drop(active), button.newtab:drop(active), button.chip.group:drop(active),
+button.plus:drop(active) { background-color: @wash; box-shadow: none; }
+button.pin:drop(active), button.chip:drop(active) { box-shadow: inset 2px 0 0 @muted; }
+.pins:drop(active) { box-shadow: none; }
+label.pindrop {
+  margin: 2px 10px 10px 10px; min-height: 31px; border: 1px dashed @faint;
+  border-radius: 8px; color: @muted; font-size: 12px;
+}
+label.pindrop:drop(active) { background-color: @wash; }
+.hold { background: none; }
+.side.right { border-right: none; border-left: 1px solid @hairline; }
+/* Over the page there is no desktop behind it to blur: the column is solid there. */
+.over .side { background-color: @ground; background-image: none; }
+/* The desktop theme pads the divider 8 px into its neighbour to widen the grip: paint 1 px of it. */
+paned.frame > separator { background-clip: content-box; }
+.peek {
+  background-color: @ground; border: 1px solid @hairline; border-radius: 12px;
+  box-shadow: 0 16px 48px @shadow;
+}
+.peekbar { padding: 0 6px 0 14px; }
+.peekbar label { color: @muted; font-size: 12px; }
+.peekbar button.flat {
+  border: none; box-shadow: none; background: @wash; color: @ink;
+  border-radius: 8px; padding: 2px 10px; min-height: 24px;
+}
+.peekbar button.flat:hover { background-color: @faint; }
+button.peekx {
+  min-width: 26px; min-height: 26px; padding: 0; border: none; border-radius: 7px;
+  box-shadow: none; background: none; color: @muted;
+}
+button.peekx:hover { background-color: @hover; }
+.tiles flowboxchild { padding: 0; background: none; outline: none; }
+button.tile {
+  min-width: 84px; min-height: 76px; padding: 8px 6px; border: none; border-radius: 12px;
+  box-shadow: none; background-image: none; background-color: alpha(@ink, 0.045); color: @ink;
+}
+button.tile:hover { background-color: alpha(@ink, 0.085); }
+button.tile.plus { font-size: 22px; color: @muted; }
+button.tile:drop(active) { box-shadow: inset 0 0 0 2px @faint; }
+button.tile label.mark { min-width: 32px; min-height: 32px; font-size: 15px; border-radius: 8px; }
+button.tile label.title { font-size: 12px; }
+button.tilex {
+  min-width: 18px; min-height: 18px; padding: 0; margin: 4px; border: none; border-radius: 9px;
+  box-shadow: none; background-image: none; background-color: @ground; color: @muted; opacity: 0;
+}
+button.tile:hover ~ button.tilex, button.tilex:hover { opacity: 1; }
+entry.tileadd {
+  min-width: 84px; min-height: 76px; border: 1px dashed @faint; box-shadow: none; border-radius: 12px;
+  background-color: alpha(@ink, 0.045); color: @ink; padding: 0 8px; font-size: 12px;
+}
+.card button.choice.on { background-color: @faint; }
+/* The switches drawn here: the desktop theme left only a dark disc. */
+.card switch {
+  min-width: 40px; min-height: 22px; padding: 0; border: none; border-radius: 12px;
+  background-image: none; background-color: @faint; box-shadow: none; color: transparent; font-size: 0;
+}
+.card switch:checked { background-color: #16697A; }
+.card switch slider {
+  min-width: 18px; min-height: 18px; margin: 2px; padding: 0; border: none; border-radius: 50%;
+  background-image: none; background-color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+.card button.flat.wallpick { color: #222222; padding: 4px 12px; }
+.card button.flat.wallpick.w3, .card button.flat.wallpick.w4, .card button.flat.wallpick.w5 { color: #f4f4f4; }
+.card button.wallpick.on, .card button.swatch.on { box-shadow: inset 0 0 0 2px @ink; }
+.card button.swatch {
+  min-width: 22px; min-height: 22px; padding: 0; border: 1px solid alpha(@ink, 0.18);
+  border-radius: 50%; background-image: none;
+}
+.card.panel stack entry { min-height: 30px; font-size: 13px; background-color: @wash; border-radius: 8px; }
+'
+	for i, g in gradient_stops {
+		css += '.card button.flat.wallpick.w${i} { background-image: linear-gradient(160deg, ${g[1]}, ${g[2]}); }\n'
+	}
+	for i, w in swatches {
+		css += '.card button.swatch.s${i} { background-color: ${w[0]}; }\n'
+	}
+	for i, c in group_colours {
+		css += 'label.dot.c${i} { background-color: ${c}; }\n'
+		css += '.rows row.row.g${i} { box-shadow: inset 3px 0 0 ${c}; }\n'
+		css += 'button.chip.g${i} { box-shadow: inset 0 -3px 0 ${c}; }\n'
+	}
+	return css
+}
+
+// Search's Glass (Glass.swift): the column frosted with the ground colour, tinted
+// with the frame grey as far as asked, and washes of ink that let it show through.
+// After style.css in the same provider, so its named colours and order apply.
+fn glass_css(dark bool) string {
+	if !app.settings.glass {
+		return ''
+	}
+	frost := if dark { 0.55 } else { 0.62 }
+	tint := (1 - app.settings.glass_clear) * 0.31
+	return '
+window.search, window.search .frame { background-color: transparent; }
+.side {
+  background-color: alpha(@ground, ${frost:.2f});
+  background-image: linear-gradient(alpha(@frame, ${tint:.3f}), alpha(@frame, ${tint:.3f}));
+}
+.side viewport { background: none; }
+.rows row.row:hover, button.newtab:hover { background-color: alpha(@ink, 0.04); }
+.rows row.row.live, .rows row.row:selected { background-color: alpha(@ink, 0.075); }
+button.pin { background-color: alpha(@ink, 0.045); }
+button.pin:hover, button.pin.live { background-color: alpha(@ink, 0.075); }
+.side button.door:hover { background-color: alpha(@ink, 0.04); }
+'
+}
+
+// The page as a card: the window and the column beside it in the frame's grey with no
+// hairline between them (on Glass they stay glass, the room around the card as the column
+// is), and the sheet with its edge, its round corners and its shadow. In a split each
+// half wears the edge and the corners, and the sheet around both keeps only the shadow.
+fn card_css(dark bool) string {
+	frost := if dark { 0.55 } else { 0.62 }
+	tint := (1 - app.settings.glass_clear) * 0.31
+	around := if app.settings.glass {
+		'
+.carded .main, .carded paned.frame > separator {
+  background-color: alpha(@ground, ${frost:.2f});
+  background-image: linear-gradient(alpha(@frame, ${tint:.3f}), alpha(@frame, ${tint:.3f}));
+}
+.carded paned.frame > .hold > .side { border: none; }'
+	} else {
+		'
+window.search.carded, window.search.carded paned.frame, window.search.carded .main,
+.carded paned.frame > separator { background-color: @frame; }
+.carded paned.frame > .hold > .side { background-color: @frame; border: none; }
+.carded paned.frame > .hold > .side viewport { background: none; }'
+	}
+	return around + '
+.carded .sheet {
+  background-color: @ground; border: 1px solid alpha(@ink, 0.08); border-radius: 10px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, ${if dark { 0.35 } else { 0.07 }});
+}
+.carded .sheet.apart { background: none; border: none; }
+.carded .stage, .carded .pages { background: none; }
+.carded .wall { border-radius: 9px; }
+.carded paned.split > separator {
+  min-width: 8px; margin: 0; padding: 0; border: none; background: none;
+}
+'
+}
+
+// KWin blurs what is behind the window while the property is there. The region is
+// the frame alone: GTK's window also holds its shadow, which mustn't blur.
+fn apply_blur() {
+	gw := C.gtk_widget_get_window(app.window)
+	if gw == unsafe { nil } {
+		return
+	}
+	blur := C.gdk_atom_intern(c'_KDE_NET_WM_BLUR_BEHIND_REGION', 0)
+	if !app.settings.glass {
+		app.blur_region = []
+		C.gdk_property_delete(gw, blur)
+		return
+	}
+	a := C.GtkAllocation{}
+	C.gtk_widget_get_allocation(app.frame, &a)
+	// Format 32 is handed to GDK as C longs.
+	region := [i64(a.x), a.y, a.width, a.height]
+	if region != app.blur_region {
+		app.blur_region = region
+		C.gdk_property_change(gw, blur, C.gdk_atom_intern(c'CARDINAL', 0), 32, C.GDK_PROP_MODE_REPLACE,
+			region.data, region.len)
+	}
+}
+
+// Tabs down the left or across the top, and the column folded away.
+fn apply_layout() {
+	top := app.settings.layout == 'top'
+	place_side()
+	C.gtk_widget_set_visible(app.strip, gb(top))
+	if top {
+		reveal(app.strip)
+	}
+	C.gtk_widget_set_visible(app.newtab, gb(!app.settings.hide_new_tab_row))
+	apply_card()
+	place_divider()
+	render()
+}
+
+// The page as a card (SPEC › Look), with the tabs down the side: folded away, across the
+// top or in full screen the page reaches the window's edges.
+fn carded() bool {
+	s := app.settings
+	return s.page_card && s.layout != 'top' && !s.folded && !app.full
+}
+
+// 8 px around the card, none on the side the column stands on.
+fn apply_card() {
+	on := carded()
+	set_class(app.window, 'carded', on)
+	gap := if on { 8 } else { 0 }
+	beside := !side_hidden()
+	right := app.settings.side_position == 'right'
+	C.gtk_widget_set_margin_top(app.sheet, gap)
+	C.gtk_widget_set_margin_bottom(app.sheet, gap)
+	C.gtk_widget_set_margin_start(app.sheet, if beside && !right { 0 } else { gap })
+	C.gtk_widget_set_margin_end(app.sheet, if beside && right { 0 } else { gap })
+	C.gtk_widget_queue_draw(app.window)
+}
+
+fn on_window_state(_ voidptr, ev &C.GdkEventWindowState, _ voidptr) int {
+	full := ev.new_window_state & int(C.GDK_WINDOW_STATE_FULLSCREEN) != 0
+	if full != app.full {
+		app.full = full
+		apply_card()
+	}
+	return 0
+}
+
+// In a split each half is a card of its own, and the sheet around both steps back.
+fn on_page_shown(stack voidptr, _ voidptr, _ voidptr) {
+	shown := C.gtk_stack_get_visible_child(stack)
+	set_class(app.sheet, 'apart', shown != unsafe { nil } && shown == app.split_paned)
+}
+
+// A page is cut to its card's round corners. GTK undoes whatever one draw handler does to
+// the context before the next one runs, so the clip can't be left for WebKit's handler: the
+// page is drawn from here, inside the clip, and the signal stops. Edge to edge nothing is cut.
+fn on_view_draw(v voidptr, cr voidptr, _ voidptr) int {
+	parent := C.gtk_widget_get_parent(v)
+	mut top, mut bottom := 0.0, 0.0
+	if parent == app.peek_card {
+		bottom = 11
+	} else if app.popup != unsafe { nil } && parent == app.popup.card {
+		bottom = 9
+	} else if carded() && (parent == app.stack || is_half(parent)) {
+		top, bottom = 9, 9
+	}
+	if bottom == 0 {
+		return 0
+	}
+	round_path(cr, C.gtk_widget_get_allocated_width(v), C.gtk_widget_get_allocated_height(v),
+		top, bottom)
+	C.cairo_clip(cr)
+	C.search_draw(v, cr)
+	return 1
+}
+
+// Whether a widget is one of the split's two halves (a floated page's window is not).
+fn is_half(half voidptr) bool {
+	return app.split_paned != unsafe { nil } && half != unsafe { nil }
+		&& C.gtk_widget_get_parent(half) == app.split_paned
+}
+
+// The column hides until the pointer is at the window's edge (side layout, unfolded).
+fn side_hidden() bool {
+	s := app.settings
+	return s.side_hides && s.layout != 'top' && !s.folded
+}
+
+// The column left or right of the page in the frame, or, hidden, over the page in
+// the stage, where the edge strip brings it back. A ref is held across each move.
+fn place_side() {
+	s := app.settings
+	hides := side_hidden()
+	right := s.side_position == 'right'
+	key := '${hides} ${right}'
+	if key != app.side_key {
+		app.side_key = key
+		C.g_object_ref(app.side)
+		C.g_object_ref(app.page_side)
+		for w in [app.side, app.page_side] {
+			parent := C.gtk_widget_get_parent(w)
+			if parent != unsafe { nil } {
+				C.gtk_container_remove(parent, w)
+			}
+		}
+		if hides {
+			C.gtk_paned_pack1(app.frame, app.page_side, 1, 0)
+			C.gtk_overlay_add_overlay(app.hall, app.side)
+		} else if right {
+			C.gtk_paned_pack1(app.frame, app.page_side, 1, 0)
+			C.gtk_paned_pack2(app.frame, app.side, 0, 0)
+		} else {
+			C.gtk_paned_pack1(app.frame, app.side, 0, 0)
+			C.gtk_paned_pack2(app.frame, app.page_side, 1, 0)
+		}
+		C.g_object_unref(app.side)
+		C.g_object_unref(app.page_side)
+		edge := if right { C.GTK_ALIGN_END } else { C.GTK_ALIGN_START }
+		C.gtk_widget_set_halign(app.side, if hides { edge } else { C.GTK_ALIGN_FILL })
+		C.gtk_widget_set_halign(app.edge, edge)
+		set_class(app.side_box, 'right', right)
+		set_class(app.side, 'over', hides)
+	}
+	C.gtk_widget_set_size_request(app.side, if hides { s.side_width } else { -1 }, -1)
+	C.gtk_widget_set_visible(app.side, gb(s.layout != 'top' && !s.folded && !hides))
+	C.gtk_widget_set_visible(app.edge, gb(hides))
+}
+
+fn place_divider() {
+	if C.gtk_widget_get_parent(app.side) != app.frame {
+		return
+	}
+	w := app.settings.side_width
+	if app.settings.side_position != 'right' {
+		C.gtk_paned_set_position(app.frame, w)
+		return
+	}
+	total := C.gtk_widget_get_allocated_width(app.frame)
+	if total > 440 {
+		C.gtk_paned_set_position(app.frame, total - w - 1)
+	}
+}
+
+fn on_edge(_ voidptr, _ voidptr, _ voidptr) int {
+	C.gtk_widget_show(app.side)
+	return 0
+}
+
+// Gone again once the pointer leaves it: not into a row of its own, not for a menu's grab.
+fn on_side_leave(_ voidptr, ev &C.GdkEventCrossing, _ voidptr) int {
+	if side_hidden() && ev.mode == C.GDK_CROSSING_NORMAL && ev.detail != C.GDK_NOTIFY_INFERIOR {
+		C.gtk_widget_hide(app.side)
+	}
+	return 0
+}
+
+fn toggle_layout() {
+	app.settings.layout = if app.settings.layout == 'top' { 'side' } else { 'top' }
+	apply_layout()
+	save_soon()
+}
+
+fn toggle_fold() {
+	if app.settings.layout == 'top' {
+		return
+	}
+	app.settings.folded = !app.settings.folded
+	apply_layout()
+	save_soon()
+}
+
+struct Line {
+	id      u64
+	name    string
+	letter  string
+	pinned  bool
+	private bool
+	icon    voidptr
+	live    bool
+	group   int
+}
+
+// Draws the column (and the strip) from the model. Cheap enough to do whole,
+// except under a carried tab or a name being typed, which mustn't be swept away.
+fn render() {
+	if app.dragging != 0 || app.naming {
+		return
+	}
+	app.name_entry = unsafe { nil }
+	mut s := cur()
+	mut lines := []Line{}
+	for id in order() {
+		t := tab(id) or { continue }
+		lines << Line{
+			id:      t.id
+			name:    t.name()
+			letter:  letter(t.title, t.url)
+			pinned:  t.pinned
+			private: t.private
+			icon:    t.icon
+			live:    t.id == s.active || t.id == s.split_l || t.id == s.split_r
+			group:   t.group
+		}
+	}
+	// Restored tabs ask WebKit's icon store once, so they show their icon before they load.
+	for mut t in s.tabs {
+		if t.icon == unsafe { nil } && !t.asked_icon && t.view == unsafe { nil } && t.url != '' {
+			t.asked_icon = true
+			stored_icon(t.id, t.url)
+		}
+	}
+
+	clear(app.pins)
+	for l in lines.filter(it.pinned) {
+		b := C.gtk_button_new()
+		add_class(b, 'pin')
+		if l.live {
+			add_class(b, 'live')
+		}
+		C.gtk_widget_set_can_focus(b, 0)
+		C.gtk_widget_set_tooltip_text(b, cs(l.name))
+		C.gtk_container_add(b, if l.icon != unsafe { nil } {
+			picture(l.icon, 20)
+		} else {
+			C.gtk_label_new(cs(l.letter))
+		})
+		set_id(b, l.id)
+		connect(b, 'clicked', on_tab_clicked, unsafe { nil })
+		connect(b, 'button-press-event', on_tab_press, unsafe { nil })
+		drag_source(b, l.id)
+		drop_site(b, 'pin', l.id)
+		C.gtk_container_add(app.pins, b)
+	}
+	C.gtk_widget_set_visible(app.pins, gb(lines.any(it.pinned)))
+	C.gtk_widget_show_all(app.pins)
+
+	// Rows, each group under its heading; a folded group shows only its live tab.
+	clear(app.rows)
+	mut headed := []int{}
+	for l in lines.filter(!it.pinned) {
+		if l.group != 0 && l.group !in headed {
+			headed << l.group
+			i := group_index(s, l.group)
+			if i >= 0 {
+				C.gtk_container_add(app.rows, heading_row(s.groups[i]))
+			}
+		}
+		if shown_in_group(s, l.group, l.live) {
+			C.gtk_container_add(app.rows, tab_row(l, colour_of(s, l.group)))
+		}
+	}
+	C.gtk_widget_show_all(app.rows)
+
+	clear(app.chips)
+	if app.settings.layout == 'top' {
+		headed.clear()
+		for l in lines {
+			if l.group != 0 && l.group !in headed {
+				headed << l.group
+				i := group_index(s, l.group)
+				if i >= 0 {
+					pack(app.chips, heading_chip(s.groups[i]), false, 0)
+				}
+			}
+			if shown_in_group(s, l.group, l.live) {
+				pack(app.chips, tab_chip(l, colour_of(s, l.group)), false, 0)
+			}
+		}
+		C.gtk_widget_show_all(app.chips)
+	}
+
+	C.gtk_label_set_text(app.space_label, cs(if app.spaces.len > 1 { s.name } else { '' }))
+	// A group's new name is typed where its name was.
+	if app.editing != 0 {
+		if app.name_entry != unsafe { nil } {
+			C.gtk_widget_grab_focus(app.name_entry)
+			C.gtk_editable_set_position(app.name_entry, -1)
+			app.naming = true
+		} else {
+			app.editing = 0
+		}
+	}
+}
+
+// A row: picked up through the event box in it, since a row has no window of its own.
+fn tab_row(l Line, colour int) voidptr {
+	row := C.gtk_list_box_row_new()
+	add_class(row, 'row')
+	if l.live {
+		add_class(row, 'live')
+	}
+	if l.private {
+		add_class(row, 'private')
+	}
+	if l.group != 0 {
+		add_class(row, 'g${colour}')
+	}
+	set_id(row, l.id)
+	C.gtk_widget_set_can_focus(row, 0)
+	hold := C.gtk_event_box_new()
+	C.gtk_event_box_set_visible_window(hold, 0)
+	line := hbox(8)
+	pack(line, mark(l), false, 0)
+	pack(line, title_label(l.name), true, 0)
+	x := icon_button('close', 9, 'x')
+	set_id(x, l.id)
+	connect(x, 'clicked', on_tab_x, unsafe { nil })
+	pack(line, x, false, 0)
+	C.gtk_container_add(hold, line)
+	C.gtk_container_add(row, hold)
+	drag_source(hold, l.id)
+	connect(hold, 'button-press-event', on_tab_press, unsafe { nil })
+	drop_site(row, 'row', l.id)
+	return row
+}
+
+fn tab_chip(l Line, colour int) voidptr {
+	b := C.gtk_button_new()
+	add_class(b, 'chip')
+	if l.live {
+		add_class(b, 'live')
+	}
+	if l.group != 0 {
+		add_class(b, 'g${colour}')
+	}
+	C.gtk_widget_set_can_focus(b, 0)
+	line := hbox(6)
+	pack(line, mark(l), false, 0)
+	if !l.pinned {
+		title := title_label(l.name)
+		C.gtk_label_set_width_chars(title, 16)
+		C.gtk_label_set_max_width_chars(title, 16)
+		pack(line, title, false, 0)
+	}
+	C.gtk_container_add(b, line)
+	C.gtk_widget_set_tooltip_text(b, cs(l.name))
+	set_id(b, l.id)
+	connect(b, 'clicked', on_tab_clicked, unsafe { nil })
+	connect(b, 'button-press-event', on_tab_press, ptr(1))
+	drag_source(b, l.id)
+	drop_site(b, if l.pinned { 'pin' } else { 'row' }, l.id)
+	return b
+}
+
+fn title_label(text string) voidptr {
+	t := label(text)
+	add_class(t, 'title')
+	C.gtk_label_set_ellipsize(t, C.PANGO_ELLIPSIZE_END)
+	return t
+}
+
+// A favicon at `size` px; the scaled copy is the image's to keep.
+fn picture(p voidptr, size int) voidptr {
+	scaled := C.gdk_pixbuf_scale_simple(p, size, size, C.GDK_INTERP_BILINEAR)
+	img := C.gtk_image_new_from_pixbuf(scaled)
+	if scaled != unsafe { nil } {
+		C.g_object_unref(scaled)
+	}
+	return img
+}
+
+// A row's icon, or its letter on a small tile.
+fn mark(l Line) voidptr {
+	if l.icon != unsafe { nil } {
+		i := picture(l.icon, 16)
+		add_class(i, 'icon')
+		return i
+	}
+	m := C.gtk_label_new(cs(l.letter))
+	add_class(m, 'mark')
+	C.gtk_widget_set_valign(m, C.GTK_ALIGN_CENTER)
+	return m
+}
+
+fn on_tab_clicked(b voidptr, _ voidptr) {
+	show_tab(get_id(b))
+}
+
+fn on_tab_x(b voidptr, _ voidptr) {
+	close_tab(get_id(b))
+}
+
+// Right click: the tab's menu. On a chip (`chip` set), a middle click closes it.
+fn on_tab_press(b voidptr, ev voidptr, chip voidptr) int {
+	mut button := u32(0)
+	C.gdk_event_get_button(ev, &button)
+	if button == 2 && chip != unsafe { nil } {
+		close_tab(get_id(b))
+		return 1
+	}
+	if button == 3 {
+		tab_menu(get_id(b), ev)
+		return 1
+	}
+	return 0
+}
+
+fn tab_menu(id u64, ev voidptr) {
+	t := tab(id) or { return }
+	web := t.url.starts_with('http://') || t.url.starts_with('https://')
+	mut items := [[if t.pinned { 'Unpin' } else { 'Pin' }, 'pin'], ['Duplicate', 'duplicate'],
+		['Copy Address', 'copy'], ['Bookmark', 'bookmark']]
+	if !t.pinned && !t.private {
+		items << if t.group == 0 {
+			['Add to New Group', 'group']
+		} else {
+			['Remove from Group', 'ungroup']
+		}
+	}
+	if web {
+		items << [
+			if showing_translation(t) { 'Show Original' } else { 'Translate Page (Google)' },
+			'translate',
+		]
+		items << ['Add to Home Tiles', 'tile']
+	}
+	items << [['Close Other Tabs', 'others'], ['Close', 'close']]
+	menu := C.gtk_menu_new()
+	for it in items {
+		item := C.gtk_menu_item_new_with_label(cs(it[0]))
+		set_id(item, id)
+		set_str(item, c'act', it[1])
+		connect(item, 'activate', on_menu_item, unsafe { nil })
+		C.gtk_menu_shell_append(menu, item)
+	}
+	C.gtk_widget_show_all(menu)
+	C.gtk_menu_popup_at_pointer(menu, ev)
+}
+
+fn on_menu_item(item voidptr, _ voidptr) {
+	id := get_id(item)
+	match get_str(item, c'act') {
+		'pin' { toggle_pin(id) }
+		'duplicate' { duplicate(id) }
+		'copy' { copy_address(id) }
+		'bookmark' { toggle_bookmark(id) }
+		'group' { group_tab(id) }
+		'ungroup' { ungroup_tab(id) }
+		'translate' { translate_tab(id) }
+		'tile' { add_tile(id) }
+		'others' { close_others(id) }
+		else { close_tab(id) }
+	}
+}
+
+// The tab keys act on: the focused half of a split, else the selected tab.
+fn active_id() u64 {
+	s := cur()
+	if s.split_l != 0 {
+		return if s.right { s.split_r } else { s.split_l }
+	}
+	return s.active
+}
+
+fn view_of(id u64) voidptr {
+	t := tab(id) or { return unsafe { nil } }
+	return t.view
+}
+
+// The tab's page, made now if it has none (a restored or sleeping tab).
+fn ensure_view(id u64) voidptr {
+	mut t := tab(id) or { return unsafe { nil } }
+	if t.view != unsafe { nil } {
+		return t.view
+	}
+	v := make_view(id, t.private, unsafe { nil })
+	t.view = v
+	C.gtk_stack_add_named(app.stack, v, cs('t${id}'))
+	C.gtk_widget_show(v)
+	if t.url != '' {
+		page_open(v, t.url)
+	}
+	return v
+}
+
+// The page goes for good: out of the float window if it was there, then destroyed.
+fn drop_view(mut t Tab) {
+	if t.view == unsafe { nil } {
+		return
+	}
+	if app.floating == t.id {
+		C.gtk_widget_destroy(app.float_win)
+		app.floating = 0
+		app.float_win = unsafe { nil }
+	}
+	app.held = app.held.filter(it.view != t.view)
+	C.gtk_widget_destroy(t.view)
+	C.g_object_unref(t.view)
+	t.view = unsafe { nil }
+}
+
+fn set_icon(id u64, p voidptr) {
+	mut t := tab(id) or {
+		if p != unsafe { nil } {
+			C.g_object_unref(p)
+		}
+		return
+	}
+	if t.icon != unsafe { nil } {
+		C.g_object_unref(t.icon)
+	}
+	t.icon = p
+}
+
+fn space_of(id u64) int {
+	for i, s in app.spaces {
+		if s.tabs.any(it.id == id) {
+			return i
+		}
+	}
+	return -1
+}
+
+fn show_tab(id u64) {
+	si := space_of(id)
+	if si < 0 {
+		return
+	}
+	// Choosing another tab puts the peek away.
+	if app.peek != unsafe { nil } && (si != app.space || id != app.spaces[si].active) {
+		close_peek()
+	}
+	app.space = si
+	mut s := app.spaces[si]
+	in_split := s.split_l != 0 && (id == s.split_l || id == s.split_r)
+	if in_split {
+		s.right = id == s.split_r
+	} else {
+		s.active = id
+	}
+	mut t := tab(id) or { return }
+	t.used = now()
+	if in_split {
+		show_split(s.split_l, s.split_r)
+	} else if t.url == '' && t.view == unsafe { nil } {
+		C.gtk_stack_set_visible_child_name(app.stack, c'blank')
+		paint_tiles()
+	} else {
+		v := ensure_view(id)
+		if v != unsafe { nil } {
+			unsplit_stage()
+			C.gtk_stack_set_visible_child(app.stack, v)
+			if !visible(app.field) {
+				C.gtk_widget_grab_focus(v)
+			}
+		}
+	}
+	C.gtk_window_set_title(app.window, cs('${t.name()} — Jñānadvāra'))
+	// Behind the sidebar follows the front tab, so the background is looked at every time.
+	paint_wall()
+	render()
+	save_soon()
+	ext_broadcast('tabs.onActivated', json2.Any([json2.Any({
+		'tabId':    json2.Any(i64(id))
+		'windowId': 1
+	})]))
+}
+
+// A new tab at the end of the list (or after `after`, for a link the page opened).
+fn new_tab(url string, private bool, after u64) u64 {
+	id := app.next
+	app.next++
+	mut t := blank_tab(id, url, '', false, private)
+	t.group = joining(after, private)
+	insert_after(t, after)
+	return id
+}
+
+// A tab opened from a grouped tab goes in its group, as Chrome's do.
+fn joining(after u64, private bool) int {
+	a := tab(after) or { return 0 }
+	return if private || a.private { 0 } else { a.group }
+}
+
+// After `after`, in its space; else at the end of this space.
+fn insert_after(t &Tab, after u64) {
+	si := space_of(after)
+	mut s := if si >= 0 { app.spaces[si] } else { cur() }
+	at := index_of(s, after)
+	if after != 0 && at >= 0 {
+		s.tabs.insert(at + 1, t)
+	} else {
+		s.tabs << t
+	}
+}
+
+fn new_tab_and_field(private bool) {
+	id := new_tab('', private, 0)
+	show_tab(id)
+	field_open(.address)
+}
+
+fn load_tab(id u64, url string) {
+	mut t := tab(id) or { return }
+	t.url = url
+	if t.view != unsafe { nil } {
+		page_open(t.view, url)
+	} else {
+		ensure_view(id)
+	}
+	show_tab(id)
+}
+
+fn close_tab(id u64) {
+	si := space_of(id)
+	if si < 0 {
+		return
+	}
+	mut s := app.spaces[si]
+	ids := order_of(s)
+	at := ids.index(id)
+	if s.split_l != 0 && (s.split_l == id || s.split_r == id) {
+		s.active = if s.split_l == id { s.split_r } else { s.split_l }
+		s.split_l = 0
+		s.split_r = 0
+	}
+	i := s.tabs.map(it.id).index(id)
+	mut t := s.tabs[i]
+	s.tabs.delete(i)
+	normalize(mut s)
+	mut next := s.active
+	if s.active == id {
+		next = if at + 1 < ids.len {
+			ids[at + 1]
+		} else if at > 0 {
+			ids[at - 1]
+		} else {
+			u64(0)
+		}
+	}
+	if !t.private && t.url != '' {
+		app.closed << SavedTab{
+			url:   t.url
+			title: t.title
+		}
+	}
+	drop_view(mut t)
+	if t.icon != unsafe { nil } {
+		C.g_object_unref(t.icon)
+	}
+	ext_broadcast('tabs.onRemoved', json2.Any([json2.Any(i64(id)), json2.Any({
+		'windowId':        json2.Any(1)
+		'isWindowClosing': false
+	})]))
+	if next != 0 {
+		show_tab(next)
+	} else {
+		new_tab_and_field(false)
+	}
+}
+
+fn close_others(keep u64) {
+	for id in cur().tabs.filter(it.id != keep && !it.pinned).map(it.id) {
+		close_tab(id)
+	}
+	show_tab(keep)
+}
+
+fn reopen() {
+	if app.closed.len == 0 {
+		return
+	}
+	last := app.closed.pop()
+	id := new_tab(last.url, false, 0)
+	mut t := tab(id) or { return }
+	t.title = last.title
+	show_tab(id)
+}
+
+fn duplicate(id u64) {
+	t := tab(id) or { return }
+	show_tab(new_tab(t.url, t.private, id))
+}
+
+fn toggle_pin(id u64) {
+	mut t := tab(id) or { return }
+	if !t.private {
+		t.pinned = !t.pinned
+	}
+	si := space_of(id)
+	if si >= 0 {
+		mut s := app.spaces[si]
+		normalize(mut s)
+	}
+	render()
+	save_soon()
+}
+
+fn copy_address(id u64) {
+	t := tab(id) or { return }
+	if t.url != '' {
+		C.gtk_clipboard_set_text(clipboard(), cs(t.url), -1)
+		show_note('Address copied')
+	}
+}
+
+fn paste_and_go() {
+	C.gtk_clipboard_request_text(clipboard(), on_paste, unsafe { nil })
+}
+
+fn on_paste(_ voidptr, text &char, _ voidptr) {
+	url := place_for(vstr(text), tmpl(), app.settings.keywords) or { return }
+	load_tab(active_id(), url)
+}
+
+// Ctrl+Shift+[ / ] and Ctrl+Tab: along the row, wrapping.
+fn step(by int) {
+	ids := order()
+	if ids.len == 0 {
+		return
+	}
+	i := if ids.index(cur().active) < 0 { 0 } else { ids.index(cur().active) }
+	n := ids.len
+	show_tab(ids[((i + by) % n + n) % n])
+}
+
+fn jump(n int) {
+	ids := order()
+	if n == 9 && ids.len > 0 {
+		show_tab(ids.last())
+	} else if n - 1 < ids.len {
+		show_tab(ids[n - 1])
+	}
+}
+
+// One line at the bottom; with `yes`, a button that saves the pending sign-in.
+fn show_offer(text string, yes string) {
+	C.gtk_label_set_text(app.offer_label, cs(text))
+	app.offering = yes != ''
+	if app.offering {
+		C.gtk_button_set_label(app.offer_yes, cs(yes))
+	}
+	reveal(app.offer)
+	if !app.offering {
+		C.gtk_widget_hide(app.offer_yes)
+	}
+}
+
+// A note that goes by itself, unless something newer took its place.
+fn show_note(text string) {
+	show_offer(text, '')
+	app.note_serial++
+	C.g_timeout_add(1800, on_note_done, voidptr(app.note_serial))
+}
+
+fn on_note_done(serial voidptr) int {
+	if uint(serial) == app.note_serial && !app.offering {
+		hide_offer()
+	}
+	return 0
+}
+
+fn hide_offer() {
+	C.gtk_widget_hide(app.offer)
+	app.offering = false
+	app.save_offer = Pending{}
+}
+
+fn on_offer_no(_ voidptr, _ voidptr) {
+	hide_offer()
+}
+
+fn on_offer_yes(_ voidptr, _ voidptr) {
+	p := app.save_offer
+	hide_offer()
+	if p.tab != 0 {
+		ok := keep_password(p.host, p.user, p.pass)
+		show_note(if ok { 'Saved to your keyring' } else { "The keyring didn't take it" })
+	}
+}
+
+fn switch_space(n int) {
+	if n >= app.spaces.len {
+		if n != app.spaces.len || n >= 9 {
+			return
+		}
+		id := app.next
+		app.next++
+		app.spaces << &Space{
+			name:   'Space ${n + 1}'
+			tabs:   [blank_tab(id, '', '', false, false)]
+			active: id
+		}
+	}
+	app.space = n
+	show_tab(cur().active)
+	show_note(cur().name)
+}

@@ -1,0 +1,253 @@
+// The one field (Ctrl+L, Ctrl+T) and the tab switcher (Ctrl+K): a card over
+// the page, suggestions under it, and the site's switches when it shows a page.
+module main
+
+fn field_wire() {
+	connect(app.entry, 'changed', on_field_changed, unsafe { nil })
+	connect(app.entry, 'activate', on_field_activate, unsafe { nil })
+	connect(app.entry, 'key-press-event', on_field_key, unsafe { nil })
+	connect(app.hits, 'row-activated', on_hit_activated, unsafe { nil })
+	connect(app.entry, 'focus-out-event', on_field_focus_out, unsafe { nil })
+}
+
+// Clicking the page puts the field away, as a click outside a card does.
+fn on_field_focus_out(_ voidptr, _ voidptr, _ voidptr) int {
+	C.g_idle_add(on_field_left, unsafe { nil })
+	return 0
+}
+
+fn on_field_left(_ voidptr) int {
+	focus := C.gtk_window_get_focus(app.window)
+	inside := focus != unsafe { nil }
+		&& (focus == app.entry || C.gtk_widget_is_ancestor(focus, app.field) != 0)
+	if !inside && C.gtk_window_is_active(app.window) != 0 {
+		field_close()
+	}
+	return 0
+}
+
+fn field_open(mode Mode) {
+	app.mode = mode
+	t := tab(active_id()) or { &Tab{} }
+	blank := t.url == ''
+	text := if mode == .address && !blank { editable(t.url) } else { '' }
+	C.gtk_entry_set_placeholder_text(app.entry, if mode == .tabs {
+		c'Switch to tab'
+	} else {
+		c'Search or enter address'
+	})
+	app.quiet = true
+	C.gtk_entry_set_text(app.entry, cs(text))
+	app.quiet = false
+	app.typed = text
+	close_panel()
+	reveal(app.field)
+	if mode == .address && !blank {
+		site_switches()
+	} else {
+		C.gtk_widget_hide(app.site)
+	}
+	refresh('', mode == .address)
+	C.gtk_widget_grab_focus(app.entry)
+	C.gtk_editable_select_region(app.entry, 0, -1)
+}
+
+fn field_close() {
+	if !visible(app.field) {
+		return
+	}
+	C.gtk_widget_hide(app.field)
+	v := view_of(active_id())
+	if v != unsafe { nil } {
+		C.gtk_widget_grab_focus(v)
+	}
+}
+
+fn on_field_changed(e voidptr, _ voidptr) {
+	if app.quiet {
+		return
+	}
+	text := entry_text(e)
+	grew := text.len > app.typed.len
+	app.typed = text
+	C.gtk_widget_hide(app.site)
+	refresh(text, false)
+	if grew && app.mode == .address {
+		// GTK moves the cursor only after "changed"; finish the address once it has.
+		C.g_idle_add(on_field_grew, unsafe { nil })
+	}
+}
+
+// Typing at the end of the field finishes the address from the top suggestion.
+fn on_field_grew(_ voidptr) int {
+	text := entry_text(app.entry)
+	n := text.runes().len
+	if text == app.typed && C.gtk_editable_get_position(app.entry) == n {
+		if done := complete(text, app.hit_list) {
+			app.quiet = true
+			C.gtk_entry_set_text(app.entry, cs(done))
+			C.gtk_editable_select_region(app.entry, n, -1)
+			app.quiet = false
+		}
+	}
+	return 0
+}
+
+// The suggestions for `text`; `fresh`: none yet, the field just opened on a page.
+fn refresh(text string, fresh bool) {
+	mut tabs := []&Tab{}
+	for s in app.spaces {
+		tabs << s.tabs.filter(it.url != '')
+	}
+	mut hits := []Hit{}
+	if app.mode == .tabs && text.trim_space() == '' {
+		tabs.sort(a.used > b.used)
+		hits = tabs#[..12].map(Hit{
+			kind:  .tab
+			tab:   it.id
+			title: it.name()
+			url:   it.url
+		})
+	} else if !fresh {
+		mut known := tabs.map(Known{
+			kind:  .tab
+			tab:   it.id
+			title: it.title
+			url:   it.url
+			last:  it.used
+		})
+		if app.mode == .address {
+			known << app.bookmarks.map(Known{
+				kind:  .bookmark
+				title: it.title
+				url:   it.url
+			})
+			known << app.history.map(Known{
+				kind:   .history
+				title:  it.title
+				url:    it.url
+				visits: it.visits
+				last:   it.last
+			})
+		}
+		hits = suggest(text, known)
+	}
+	clear(app.hits)
+	for h in hits {
+		sub := match h.kind {
+			.tab { 'Open tab · ${bare(h.url)}' }
+			.bookmark { 'Bookmark · ${bare(h.url)}' }
+			.history { bare(h.url) }
+		}
+		C.gtk_container_add(app.hits, hit_row(if h.title == '' { sub } else { h.title }, sub))
+	}
+	words := text.trim_space()
+	if app.mode == .address && words != '' && !fresh {
+		// A site keyword is read first: "yt cats" searches YouTube, whatever the engine.
+		last := if k := keyword_match(text, app.settings.keywords) {
+			'Search ${site_name(k.keyword.template)} for “${k.words}”'
+		} else {
+			'Search ${engine_name(app.settings.engine, app.settings.custom_engine)} for “${words}”'
+		}
+		C.gtk_container_add(app.hits, hit_row(last, ''))
+	}
+	C.gtk_widget_show_all(app.hits)
+	C.gtk_widget_set_visible(app.hits, gb(children_of(app.hits).len > 0))
+	app.hit_list = hits
+	if app.mode == .tabs {
+		pick_hit(0)
+	} else {
+		C.gtk_list_box_unselect_all(app.hits)
+	}
+}
+
+fn hit_row(title string, sub string) voidptr {
+	r := C.gtk_list_box_row_new()
+	b := vbox(0)
+	t := label(title)
+	C.gtk_label_set_ellipsize(t, C.PANGO_ELLIPSIZE_END)
+	pack(b, t, false, 0)
+	if sub != '' && sub != title {
+		s := label(sub)
+		add_class(s, 'sub')
+		C.gtk_label_set_ellipsize(s, C.PANGO_ELLIPSIZE_MIDDLE)
+		pack(b, s, false, 0)
+	}
+	C.gtk_container_add(r, b)
+	return r
+}
+
+fn pick_hit(i int) {
+	r := C.gtk_list_box_get_row_at_index(app.hits, i)
+	if r != unsafe { nil } {
+		C.gtk_list_box_select_row(app.hits, r)
+	} else {
+		C.gtk_list_box_unselect_all(app.hits)
+	}
+}
+
+fn selected_hit() int {
+	r := C.gtk_list_box_get_selected_row(app.hits)
+	return if r == unsafe { nil } { -1 } else { C.gtk_list_box_row_get_index(r) }
+}
+
+fn on_field_key(_ voidptr, ev &C.GdkEventKey, _ voidptr) int {
+	kv := ev.keyval
+	n := children_of(app.hits).len
+	at := selected_hit()
+	if kv == u32(C.GDK_KEY_Escape) {
+		field_close()
+	} else if kv == u32(C.GDK_KEY_Down) || (kv == u32(C.GDK_KEY_Tab) && n > 0) {
+		pick_hit(if at + 1 >= n { 0 } else { at + 1 })
+	} else if kv == u32(C.GDK_KEY_Up) || kv == u32(C.GDK_KEY_ISO_Left_Tab) {
+		pick_hit(if at <= 0 { n - 1 } else { at - 1 })
+	} else {
+		return 0
+	}
+	return 1
+}
+
+fn on_hit_activated(_ voidptr, row voidptr, _ voidptr) {
+	C.gtk_list_box_select_row(app.hits, row)
+	field_go()
+}
+
+fn on_field_activate(_ voidptr, _ voidptr) {
+	field_go()
+}
+
+fn field_go() {
+	text := entry_text(app.entry)
+	at := selected_hit()
+	t := tmpl()
+	here := active_id()
+	C.gtk_widget_hide(app.field)
+	if at >= 0 && at < app.hit_list.len {
+		hit := app.hit_list[at]
+		if hit.kind == .tab {
+			// From a fresh blank tab, switching leaves no blank tab behind.
+			was := tab(here) or { &Tab{} }
+			blank := was.id != 0 && was.url == '' && was.view == unsafe { nil }
+			show_tab(hit.tab)
+			if blank && here != hit.tab {
+				close_tab(here)
+				show_tab(hit.tab)
+			}
+		} else if app.mode == .address {
+			load_tab(here, hit.url)
+		}
+		return
+	}
+	if app.mode == .tabs {
+		return
+	}
+	// The last row, "Search … for", or what was typed; a site keyword before either.
+	url := if at >= 0 && keyword_match(text, app.settings.keywords) == none {
+		search(text, t)
+	} else {
+		place_for(text, t, app.settings.keywords)
+	}
+	if u := url {
+		load_tab(here, u)
+	}
+}

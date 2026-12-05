@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Jñānadvāra
+GenericName=Web Browser
+Comment=Browse the web
+Exec=jnanadvara %U
+Icon=jnanadvara
+Terminal=false
+StartupNotify=true
+StartupWMClass=jnanadvara
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;

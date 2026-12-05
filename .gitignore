@@ -1,0 +1,6 @@
+/jnanadvara
+# the binaries from before the rename
+/search
+/search-v
+*.o
+*.tmp
