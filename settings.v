@@ -115,7 +115,7 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'extensions', '', 'Chrome extensions', 'Add from the Chrome Web Store or a folder, pin, turn off or remove', 'extensions', false}
 
 	out << SettingEntry{'about', '', 'Jñānadvāra', '“The door of knowledge”: a quiet web browser. GTK draws the browser; WebKitGTK draws the pages.', '', false}
-	out << SettingEntry{'about', '', 'The idea', 'Jñānadvāra began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.', '', false}
+	out << SettingEntry{'about', '', 'The idea', 'Jñānadvāra began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.', '', false}
 	out << SettingEntry{'about', '', 'Your files', home(), '', false}
 	out << SettingEntry{'about', '', 'Credits', 'Reader script and ad-block rules come from Search by Office Commun, MIT licence.', '', false}
 	return out
