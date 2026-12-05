@@ -171,6 +171,9 @@ mut:
 	set_find        voidptr
 	set_section     string
 	set_soon        bool
+	store_bar       voidptr // over an extension's store page, its Add to Jñānadvāra
+	store_key       string  // what the store bar shows now
+	test            &SelfTest = unsafe { nil } // SEARCH_TEST's script, while it runs
 }
 
 fn tab(id u64) ?&Tab {
@@ -310,6 +313,11 @@ fn build() {
 	pack(app.strip, helm(), false, 0)
 	C.gtk_widget_set_no_show_all(app.strip, 1)
 	pack(page_side, app.strip, false, 0)
+	// Over an extension's store page: in the layout above the page, never over it.
+	app.store_bar = hbox(12)
+	add_class(app.store_bar, 'storebar')
+	C.gtk_widget_set_no_show_all(app.store_bar, 1)
+	pack(page_side, app.store_bar, false, 0)
 
 	overlay := C.gtk_overlay_new()
 	app.stage = overlay
@@ -955,6 +963,20 @@ button.swatch {
 .setbody button.swatch:hover, .setbody button.wallpick:hover { box-shadow: inset 0 0 0 2px @setmuted; }
 .setbody button.swatch.on, .setbody button.wallpick.on { box-shadow: inset 0 0 0 2px @ink; }
 .setbody .keyword { min-height: 28px; }
+.storebar {
+  margin: 8px 8px 0 8px; padding: 0 14px; min-height: 52px; border-radius: 10px;
+  background-color: @ground; border: 1px solid @hairline; color: @ink;
+}
+.storebar .glyph { color: @muted; }
+.storebar label.head { font-size: 13px; font-weight: 500; }
+.storebar label.sub { font-size: 12px; color: @setmuted; }
+.storebar button.act {
+  min-height: 30px; padding: 0 14px; border: none; border-radius: 9px; box-shadow: none;
+  background-image: none; background-color: @wash; color: @ink; font-size: 13px;
+}
+.storebar button.act:hover { background-color: @faint; }
+.storebar button.act.primary, .storebar button.act.primary:hover { background-color: @ink; color: @ground; font-weight: 500; }
+.storebar button.act.primary:hover { opacity: 0.9; }
 /* A box in a row has one line round it: its own, no inner frame. */
 .setbody entry {
   min-height: 30px; padding: 0 8px; border: 1px solid @faint; border-radius: 8px; box-shadow: none;
@@ -1272,6 +1294,7 @@ fn render() {
 		return
 	}
 	app.name_entry = unsafe { nil }
+	store_bar_update()
 	mut s := cur()
 	mut lines := []Line{}
 	for id in order() {
@@ -1733,7 +1756,7 @@ fn close_tab(id u64) {
 			u64(0)
 		}
 	}
-	if !t.private && t.url != '' && t.url != settings_url {
+	if !t.private && t.url != '' {
 		app.closed << SavedTab{
 			url:   t.url
 			title: t.title
@@ -1766,6 +1789,10 @@ fn reopen() {
 		return
 	}
 	last := app.closed.pop()
+	if last.url == settings_url {
+		open_settings()
+		return
+	}
 	id := new_tab(last.url, false, 0)
 	mut t := tab(id) or { return }
 	t.title = last.title

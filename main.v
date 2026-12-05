@@ -22,6 +22,7 @@ fn main() {
 	C.gdk_set_program_class(c'jnanadvara')
 	set_icons()
 	build()
+	selftest_start()
 	// An address or words given on the command line open in a tab of their own.
 	given := os.args[1..].join(' ')
 	if given != '' {

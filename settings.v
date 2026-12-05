@@ -53,6 +53,20 @@ fn loadable(id u64) u64 {
 	return if is_settings(id) { new_tab('', false, id) } else { id }
 }
 
+// Settings, at one of its sections.
+fn open_settings_at(section string) {
+	show_section(section)
+	open_settings()
+}
+
+fn show_section(id string) {
+	app.set_section = id
+	if app.set_find != unsafe { nil } {
+		C.gtk_entry_set_text(app.set_find, c'')
+	}
+	settings_soon()
+}
+
 // The Settings tab already in this space, else a new one beside this tab.
 fn open_settings() {
 	close_panel()
@@ -112,7 +126,18 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'privacy', 'Data', 'Cookies and site data', 'Clearing signs you out of sites', 'clear_data', false}
 
 	out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'passwords', false}
-	out << SettingEntry{'extensions', '', 'Chrome extensions', 'Add from the Chrome Web Store or a folder, pin, turn off or remove', 'extensions', false}
+	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', 'Choose an extension there, then Add to Jñānadvāra at the top of its page', 'open_store', false}
+	out << SettingEntry{'extensions', 'Get extensions', 'Add by link', "Paste an extension's store link or its 32-letter id", 'ext_add', true}
+	out << SettingEntry{'extensions', 'Get extensions', 'Load from a folder', 'An unpacked extension you are making or were given', 'ext_load', true}
+	for e in app.exts {
+		from := if e.info.from_store { 'from the Chrome Web Store' } else { 'loaded from a folder' }
+		off := if e.info.enabled { '' } else { '. Turned off' }
+		out << SettingEntry{'extensions', 'Installed', e.info.name, 'Version ${e.info.version}, ${from}${off}', 'ext:${e.info.id}', false}
+	}
+	if app.exts.len == 0 {
+		out << SettingEntry{'extensions', 'Installed', 'No extensions yet', 'Open the store, choose one, then Add to Jñānadvāra at the top of its page', '', false}
+	}
+	out << SettingEntry{'extensions', 'Good to know', 'What runs', "Content scripts, popups, background pages, storage, messages and tabs. A few of Chrome's APIs aren't here yet, so an extension that needs them may not work", '', false}
 
 	out << SettingEntry{'about', '', 'Jñānadvāra', '“The door of knowledge”: a quiet web browser. GTK draws the browser; WebKitGTK draws the pages.', '', false}
 	out << SettingEntry{'about', '', 'The idea', 'Jñānadvāra began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.', '', false}
@@ -219,9 +244,7 @@ fn on_settings_find(_ voidptr, _ voidptr) {
 }
 
 fn on_section(b voidptr, _ voidptr) {
-	app.set_section = get_str(b, c'section')
-	C.gtk_entry_set_text(app.set_find, c'')
-	settings_soon()
+	show_section(get_str(b, c'section'))
 }
 
 fn settings_fill() {
@@ -303,6 +326,15 @@ fn setting_row(e SettingEntry) voidptr {
 	}
 	row := if e.below { vbox(10) } else { hbox(12) }
 	add_class(row, 'setrow')
+	// An installed extension's icon leads its row.
+	if e.key.starts_with('ext:') {
+		if x := ext_of(e.key.all_after(':')) {
+			lead := ext_mark(x)
+			C.gtk_widget_set_size_request(lead, 24, 24)
+			C.gtk_widget_set_valign(lead, C.GTK_ALIGN_CENTER)
+			pack(row, lead, false, 0)
+		}
+	}
 	pack(row, words, !e.below, 0)
 	control := setting_control(e.key)
 	if control != unsafe { nil } {
@@ -334,6 +366,9 @@ fn setting_on(key string) bool {
 
 fn setting_control(key string) voidptr {
 	s := app.settings
+	if key.starts_with('ext:') {
+		return ext_controls(key.all_after(':'))
+	}
 	return match key {
 		'' {
 			unsafe { nil }
@@ -397,8 +432,14 @@ fn setting_control(key string) voidptr {
 		'passwords' {
 			act_button('Show', on_show_passwords)
 		}
-		'extensions' {
-			act_button('Manage', on_ext_door)
+		'open_store' {
+			act_button('Open the store', on_open_store)
+		}
+		'ext_add' {
+			ext_entry_line('A store link or a 32-letter id', 'Add', on_ext_add)
+		}
+		'ext_load' {
+			ext_entry_line('The folder, like ~/my-extension', 'Load', on_ext_load)
 		}
 		else {
 			sw := C.gtk_switch_new()

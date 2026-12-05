@@ -16,6 +16,7 @@ const page_js = $embed_file('shared/page.js').to_string()
 const then_nothing = u64(0)
 const then_reader = u64(1)
 const then_float = u64(2)
+const then_test = u64(3)
 
 // Once per launch: compile the block list (WebKit keeps it compiled), and take over downloads.
 fn page_prepare() {
@@ -137,6 +138,7 @@ fn on_uri(v voidptr, _ voidptr, data voidptr) {
 	if t == app.peek {
 		C.gtk_label_set_text(app.peek_host, cs(peek_name(url)))
 	}
+	store_bar_update()
 }
 
 fn on_favicon(v voidptr, _ voidptr, data voidptr) {
@@ -539,6 +541,7 @@ fn on_js_done(v voidptr, res voidptr, data voidptr) {
 	match num(data) & 3 {
 		then_reader { read_done(id, answer) }
 		then_float { float_done(id, v, answer) }
+		then_test { test_answer(answer) }
 		else {}
 	}
 }

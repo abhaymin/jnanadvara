@@ -229,6 +229,14 @@ fn store_id(typed string) ?string {
 	return if is_id(word) { word.bytestr() } else { none }
 }
 
+// An extension's own page on the Chrome Web Store: its id. The host is matched whole.
+fn store_page(url string) ?string {
+	h := host(url)
+	on := (h == 'chromewebstore.google.com' && url.contains('/detail/'))
+		|| (h == 'chrome.google.com' && url.contains('/webstore/detail/'))
+	return if on { store_id(url.all_before('?').all_before('#')) } else { none }
+}
+
 fn is_id(word []u8) bool {
 	return word.len == 32 && word.all(it >= `a` && it <= `p`)
 }
@@ -703,12 +711,27 @@ fn ext_wire_tab(ucm voidptr, id u64, private bool) {
 	if shim == '' {
 		return
 	}
-	C.webkit_user_content_manager_register_script_message_handler_in_world(ucm, c'searchExt',
-		cs(ext_world))
-	connect(ucm, 'script-message-received::searchExt', on_ext_tab_message, ptr(id))
+	// Once per page: wired again when an extension comes or goes, it keeps its one handler.
+	if C.g_object_get_data(ucm, c'ext-wired') == unsafe { nil } {
+		C.webkit_user_content_manager_register_script_message_handler_in_world(ucm,
+			c'searchExt', cs(ext_world))
+		connect(ucm, 'script-message-received::searchExt', on_ext_tab_message, ptr(id))
+		C.g_object_set_data(ucm, c'ext-wired', ptr(1))
+	}
 	user_script(ucm, shim, true, true, [], [], true)
 	for s in injected(private) {
 		user_script(ucm, s.source, s.all_frames, s.start, s.allow, s.block, !s.main)
+	}
+}
+
+// The open pages' scripts again, so an extension added, turned on or off, or removed counts
+// from each page's next load, not only in pages opened after.
+fn ext_rewire() {
+	for v in views() {
+		t := tab(get_id(v)) or { continue }
+		ucm := C.webkit_web_view_get_user_content_manager(v)
+		add_scripts(ucm)
+		ext_wire_tab(ucm, t.id, t.private)
 	}
 }
 
@@ -1915,6 +1938,7 @@ fn ext_installed(info Installed) {
 	e.fresh = true
 	app.exts << e
 	ext_save()
+	ext_rewire()
 	run_background(info.id)
 	ext_buttons()
 	ext_panel_refresh()
@@ -1934,6 +1958,7 @@ fn ext_set_enabled(id string, on bool) {
 		}
 	}
 	ext_save()
+	ext_rewire()
 	ext_buttons()
 	ext_panel_refresh()
 }
@@ -1967,6 +1992,7 @@ fn ext_remove(id string, files bool) {
 			app.ext_areas.delete(key)
 		}
 		ext_save()
+		ext_rewire()
 		ext_buttons()
 		ext_panel_refresh()
 	}
@@ -2027,116 +2053,157 @@ fn on_ext_button(b voidptr, _ voidptr) {
 }
 
 fn on_ext_door(_ voidptr, _ voidptr) {
-	open_panel('extensions')
+	open_settings_at('extensions')
 }
 
+// What shows the extensions (Settings, the store bar) drawn again after one changed.
 fn ext_panel_refresh() {
-	if visible(app.panel) && app.panel_open == 'extensions' {
-		clear(app.panel)
-		extensions_panel()
-		reveal(app.panel)
-	}
+	settings_soon()
+	store_bar_update()
 }
 
-// Settings › Extensions: each one with Open, Turn Off/On, Pin/Unpin, Options and
-// Remove; a store link or id to add; a folder to load.
-fn extensions_panel() {
-	panel_head('Extensions')
-	lb := C.gtk_list_box_new()
-	add_class(lb, 'list')
-	C.gtk_list_box_set_selection_mode(lb, C.GTK_SELECTION_NONE)
-	for e in app.exts {
-		on := e.info.enabled
-		options := jat(jat(e.manifest, 'options_ui'), 'page') is string
-			|| jat(e.manifest, 'options_page') is string
-		mut buttons := []voidptr{}
-		if on && e.popup != '' {
-			buttons << ext_action('Open', 'open', e.info.id)
-		}
-		buttons << ext_action(if on { 'Turn Off' } else { 'Turn On' }, 'on', e.info.id)
-		buttons << ext_action(if e.info.pinned { 'Unpin' } else { 'Pin' }, 'pin', e.info.id)
-		if on && options {
-			buttons << ext_action('Options', 'options', e.info.id)
-		}
-		buttons << ext_action('Remove', 'remove', e.info.id)
-		from := if e.info.from_store { 'Chrome Web Store' } else { 'a folder' }
-		off := if on { '' } else { ' · off' }
-		r := C.gtk_list_box_row_new()
-		line := hbox(8)
-		pack(line, ext_mark(e), false, 0)
-		words := vbox(0)
-		t := label('${e.info.name}  ${e.info.version}')
-		C.gtk_label_set_ellipsize(t, C.PANGO_ELLIPSIZE_END)
-		pack(words, t, false, 0)
-		sub := label('From ${from}${off}')
-		add_class(sub, 'sub')
-		pack(words, sub, false, 0)
-		pack(line, words, true, 0)
-		for b in buttons {
-			C.gtk_widget_set_valign(b, C.GTK_ALIGN_CENTER)
-			pack(line, b, false, 0)
-		}
-		C.gtk_container_add(r, line)
-		C.gtk_container_add(lb, r)
+// ---- the store bar ----
+
+// Over an extension's Chrome Web Store page: what it is, and the browser's own Add button.
+fn store_bar_update() {
+	if app.store_bar == unsafe { nil } {
+		return
 	}
-	if app.exts.len == 0 {
-		r := C.gtk_list_box_row_new()
-		hint := label('No extensions yet. Paste a Chrome Web Store link below, or load an unpacked extension’s folder.')
-		add_class(hint, 'sub')
-		C.gtk_label_set_line_wrap(hint, 1)
-		C.gtk_container_add(r, hint)
-		C.gtk_container_add(lb, r)
+	t := tab(active_id()) or { &Tab{} }
+	id := store_page(t.url) or {
+		C.gtk_widget_hide(app.store_bar)
+		app.store_key = ''
+		return
 	}
-	pack(app.panel, scrolled(lb), true, 0)
-	busy := app.ext_busy.len > 0
-	ext_entry_line('Chrome Web Store link or extension id', if busy { 'Adding…' } else { 'Add' },
-		on_ext_add)
-	ext_entry_line('Folder of an unpacked extension', 'Load', on_ext_load)
+	// Until the store page names it, it is "this extension" (its title is still its address then).
+	name := t.title.trim_string_right(' - Chrome Web Store').trim_space()
+	named := name != '' && !name.contains('chromewebstore.') && !name.starts_with('http')
+	this := if named { name } else { 'this extension' }
+	cap := if named { name } else { 'This extension' }
+	e := ext_of(id) or { &Ext{} }
+	busy := id in app.ext_busy
+	state := if e.info.id == '' {
+		if busy { 'busy' } else { 'add' }
+	} else if e.info.enabled {
+		'on'
+	} else {
+		'off'
+	}
+	key := '${id} ${state} ${name}'
+	if key == app.store_key {
+		return
+	}
+	app.store_key = key
+	line, sub := match state {
+		'on' {
+			'${cap} is in Jñānadvāra', 'Find it under Extensions in Settings, or pinned beside the tabs'
+		}
+		'off' { '${cap} is in Jñānadvāra, turned off', 'Turn it on in Settings › Extensions' }
+		'busy' {
+			'Adding ${this}…', 'Downloading from the Chrome Web Store and checking its signature'
+		}
+		else {
+			'Add ${this} to Jñānadvāra?', 'It can read and change the sites it asks for. Check its permissions on this page first'
+		}
+	}
+	bar := app.store_bar
+	clear(bar)
+	glyph := drawn('puzzle', 18)
+	add_class(glyph, 'glyph')
+	C.gtk_widget_set_valign(glyph, C.GTK_ALIGN_CENTER)
+	pack(bar, glyph, false, 0)
+	words := vbox(1)
+	C.gtk_widget_set_valign(words, C.GTK_ALIGN_CENTER)
+	head := label(line)
+	add_class(head, 'head')
+	C.gtk_label_set_ellipsize(head, C.PANGO_ELLIPSIZE_END)
+	pack(words, head, false, 0)
+	low := label(sub)
+	add_class(low, 'sub')
+	C.gtk_label_set_ellipsize(low, C.PANGO_ELLIPSIZE_END)
+	pack(words, low, false, 0)
+	pack(bar, words, true, 0)
+	if state == 'add' {
+		b := act_button('Add to Jñānadvāra', on_store_add)
+		add_class(b, 'primary')
+		set_str(b, c'ext', id)
+		pack(bar, b, false, 0)
+	} else if state != 'busy' {
+		pack(bar, act_button('Open Extensions', on_ext_door), false, 0)
+	}
+	// The bar is no_show_all (hidden by show_all on the window), so its insides are shown here.
+	for c in children_of(bar) {
+		C.gtk_widget_show_all(c)
+	}
+	C.gtk_widget_show(bar)
+}
+
+fn on_store_add(b voidptr, _ voidptr) {
+	ext_add_store(get_str(b, c'ext'))
+}
+
+// ---- Settings › Extensions ----
+
+// An installed extension's buttons at its row's right, and its switch.
+fn ext_controls(id string) voidptr {
+	line := hbox(6)
+	e := ext_of(id) or { return line }
+	on := e.info.enabled
+	options := jat(jat(e.manifest, 'options_ui'), 'page') is string
+		|| jat(e.manifest, 'options_page') is string
+	if on && e.popup != '' {
+		pack(line, ext_action('Open', 'open', id), false, 0)
+	}
+	if on && options {
+		pack(line, ext_action('Options', 'options', id), false, 0)
+	}
+	pack(line, ext_action(if e.info.pinned { 'Unpin' } else { 'Pin' }, 'pin', id), false, 0)
+	pack(line, ext_action('Remove', 'remove', id), false, 0)
+	sw := C.gtk_switch_new()
+	C.gtk_switch_set_active(sw, gb(on))
+	C.gtk_widget_set_valign(sw, C.GTK_ALIGN_CENTER)
+	set_str(sw, c'ext', id)
+	connect(sw, 'state-set', on_ext_switch, unsafe { nil })
+	pointer(sw)
+	pack(line, sw, false, 0)
+	return line
 }
 
 fn ext_action(text string, act string, id string) voidptr {
-	b := flat_button(text)
+	b := act_button(text, on_ext_action)
 	set_str(b, c'ext', id)
 	set_str(b, c'act', act)
-	connect(b, 'clicked', on_ext_action, unsafe { nil })
 	return b
 }
 
 fn on_ext_action(b voidptr, _ voidptr) {
 	id := get_str(b, c'ext')
 	match get_str(b, c'act') {
-		'open' {
-			close_panel()
-			ext_click(id)
-		}
-		'on' {
-			e := ext_of(id) or { return }
-			ext_set_enabled(id, !e.info.enabled)
-		}
-		'pin' {
-			ext_set_pinned(id)
-		}
-		'options' {
-			close_panel()
-			ext_options(id)
-		}
-		else {
-			ext_remove(id, true)
-		}
+		'open' { ext_click(id) }
+		'pin' { ext_set_pinned(id) }
+		'options' { ext_options(id) }
+		else { ext_remove(id, true) }
 	}
 }
 
-fn ext_entry_line(hint string, button string, handler voidptr) {
+fn on_ext_switch(s voidptr, state int, _ voidptr) int {
+	ext_set_enabled(get_str(s, c'ext'), state != 0)
+	return 0
+}
+
+// A box to type in and its button, as Add by link and Load from a folder have.
+fn ext_entry_line(hint string, button string, handler voidptr) voidptr {
 	line := hbox(6)
 	e := C.gtk_entry_new()
-	add_class(e, 'small')
 	C.gtk_entry_set_placeholder_text(e, cs(hint))
 	pack(line, e, true, 0)
 	b := flat_button(button)
+	pointer(b)
+	add_class(b, 'act')
 	pack(line, b, false, 0)
-	pack(app.panel, line, false, 0)
 	connect(b, 'clicked', handler, e)
 	connect(e, 'activate', handler, e)
+	return line
 }
 
 fn on_ext_add(_ voidptr, e voidptr) {
@@ -2145,4 +2212,8 @@ fn on_ext_add(_ voidptr, e voidptr) {
 
 fn on_ext_load(_ voidptr, e voidptr) {
 	ext_add_folder(entry_text(e))
+}
+
+fn on_open_store(_ voidptr, _ voidptr) {
+	show_tab(new_tab('https://chromewebstore.google.com/', false, active_id()))
 }

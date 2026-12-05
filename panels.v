@@ -134,7 +134,6 @@ fn open_panel(which string) {
 		'downloads' { downloads_panel() }
 		'passwords' { passwords_panel() }
 		'hidden' { hidden_panel() }
-		'extensions' { extensions_panel() }
 		else { return }
 	}
 	reveal(app.panel)

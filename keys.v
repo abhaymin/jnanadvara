@@ -16,25 +16,7 @@ fn press(ev &C.GdkEventKey) bool {
 	has_view := v != unsafe { nil }
 
 	if kv == u32(C.GDK_KEY_Escape) && !ctrl && !alt {
-		if visible(app.field) {
-			field_close()
-		} else if visible(app.panel) {
-			close_panel()
-		} else if visible(app.find) {
-			close_find()
-		} else if app.popup != unsafe { nil } {
-			close_popup()
-		} else if app.peek != unsafe { nil } {
-			close_peek()
-		} else if visible(app.offer) {
-			hide_offer()
-			if has_view {
-				run_js(v, 'window.__searchVeil && window.__searchVeil.off()', then_nothing, 0)
-			}
-		} else {
-			return false
-		}
-		return true
+		return escape()
 	}
 	if kv == u32(C.GDK_KEY_F5) {
 		reload_active()
@@ -124,6 +106,30 @@ fn press(ev &C.GdkEventKey) bool {
 			}
 			`1`...`9` { jump(int(ch - `0`)) }
 			else { return false }
+		}
+	} else {
+		return false
+	}
+	return true
+}
+
+// Escape: the topmost thing over the page goes away; false when there was none.
+fn escape() bool {
+	if visible(app.field) {
+		field_close()
+	} else if visible(app.panel) {
+		close_panel()
+	} else if visible(app.find) {
+		close_find()
+	} else if app.popup != unsafe { nil } {
+		close_popup()
+	} else if app.peek != unsafe { nil } {
+		close_peek()
+	} else if visible(app.offer) {
+		hide_offer()
+		v := view_of(active_id())
+		if v != unsafe { nil } {
+			run_js(v, 'window.__searchVeil && window.__searchVeil.off()', then_nothing, 0)
 		}
 	} else {
 		return false

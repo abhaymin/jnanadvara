@@ -53,3 +53,14 @@ fn test_a_tampered_package_is_refused() {
 	}
 	os.rmdir_all(into) or {}
 }
+
+// antarjala/src/ext.rs's store_pages_are_recognised_and_nothing_else: the host matched whole.
+fn test_store_pages_are_recognised_and_nothing_else() {
+	id := 'eimadpbcbfnmbkopoojfekhnkhdbieeh'
+	assert store_page('https://chromewebstore.google.com/detail/dark-reader/${id}')? == id
+	assert store_page('https://chromewebstore.google.com/detail/dark-reader/${id}?hl=en&pli=1')? == id
+	assert store_page('https://chrome.google.com/webstore/detail/dark-reader/${id}')? == id
+	assert store_page('https://chromewebstore.google.com/') == none
+	assert store_page('https://evil.example/detail/${id}') == none
+	assert store_page('https://chromewebstore.google.com.evil.example/detail/x/${id}') == none
+}
