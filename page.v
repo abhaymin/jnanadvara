@@ -130,7 +130,7 @@ fn on_title(v voidptr, _ voidptr, data voidptr) {
 fn on_uri(v voidptr, _ voidptr, data voidptr) {
 	url := vstr(C.webkit_web_view_get_uri(v))
 	mut t := tab(num(data)) or { return }
-	if url != '' {
+	if url != '' && url != settings_url {
 		t.url = url
 		save_soon()
 	}
@@ -193,6 +193,11 @@ fn on_decide_policy(_ voidptr, d voidptr, kind int, data voidptr) int {
 		action := C.webkit_navigation_policy_decision_get_navigation_action(d)
 		if action == unsafe { nil } {
 			return 0
+		}
+		// No page goes to Settings.
+		if vstr(C.webkit_uri_request_get_uri(C.webkit_navigation_action_get_request(action))) == settings_url {
+			C.webkit_policy_decision_ignore(d)
+			return 1
 		}
 		// A middle click (or Ctrl+click) on a link opens it in a tab of its own.
 		ctrl := C.webkit_navigation_action_get_modifiers(action) & u32(C.GDK_CONTROL_MASK) != 0

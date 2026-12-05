@@ -234,7 +234,7 @@ fn field_go() {
 				show_tab(hit.tab)
 			}
 		} else if app.mode == .address {
-			load_tab(here, hit.url)
+			load_tab(loadable(here), hit.url)
 		}
 		return
 	}
@@ -248,6 +248,6 @@ fn field_go() {
 		place_for(text, t, app.settings.keywords)
 	}
 	if u := url {
-		load_tab(here, u)
+		load_tab(loadable(here), u)
 	}
 }

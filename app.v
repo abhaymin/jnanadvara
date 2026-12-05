@@ -165,6 +165,12 @@ mut:
 	popup           &Popup = unsafe { nil }
 	ext_bar         voidptr // pinned extensions' buttons beside the extensions door
 	ext_strip       voidptr // and across the top, before +
+	set_page        voidptr // Settings' page, in the stack once it was first shown
+	set_nav         voidptr
+	set_body        voidptr
+	set_find        voidptr
+	set_section     string
+	set_soon        bool
 }
 
 fn tab(id u64) ?&Tab {
@@ -591,7 +597,7 @@ fn on_new_tab(_ voidptr, _ voidptr) {
 }
 
 fn on_door(_ voidptr, _ voidptr) {
-	open_panel('settings')
+	open_settings()
 }
 
 fn on_row_activated(_ voidptr, row voidptr, _ voidptr) {
@@ -802,7 +808,9 @@ fn is_dark() bool {
 fn apply_theme() {
 	dark := is_dark()
 	C.search_set_prefers_dark(gb(dark))
-	css := (if dark { dark_css } else { light_css }) + '\n' + style_css + more_css() + ext_css +
+	// Settings' quiet text: light.css's @muted is 3.3:1 on white, Settings wants 4.5:1.
+	css := (if dark { dark_css } else { light_css }) + '\n@define-color setmuted ' +
+		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n' + style_css + more_css() + ext_css +
 		glass_css(dark) + card_css(dark)
 	C.gtk_css_provider_load_from_data(app.css, cs(css), css.len, unsafe { nil })
 	apply_blur()
@@ -887,7 +895,6 @@ entry.tileadd {
   min-width: 84px; min-height: 76px; border: 1px dashed @faint; box-shadow: none; border-radius: 12px;
   background-color: alpha(@ink, 0.045); color: @ink; padding: 0 8px; font-size: 12px;
 }
-.card button.choice.on { background-color: @faint; }
 /* The switches drawn here: the desktop theme left only a dark disc. */
 .card switch {
   min-width: 40px; min-height: 22px; padding: 0; border: none; border-radius: 12px;
@@ -898,20 +905,94 @@ entry.tileadd {
   min-width: 18px; min-height: 18px; margin: 2px; padding: 0; border: none; border-radius: 50%;
   background-image: none; background-color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
-.card button.flat.wallpick { color: #222222; padding: 4px 12px; }
-.card button.flat.wallpick.w3, .card button.flat.wallpick.w4, .card button.flat.wallpick.w5 { color: #f4f4f4; }
-.card button.wallpick.on, .card button.swatch.on { box-shadow: inset 0 0 0 2px @ink; }
-.card button.swatch {
+button.flat.wallpick { color: #222222; padding: 4px 12px; border: none; border-radius: 8px; }
+button.flat.wallpick.w3, button.flat.wallpick.w4, button.flat.wallpick.w5 { color: #f4f4f4; }
+button.wallpick.on, button.swatch.on { box-shadow: inset 0 0 0 2px @ink; }
+button.swatch {
   min-width: 22px; min-height: 22px; padding: 0; border: 1px solid alpha(@ink, 0.18);
   border-radius: 50%; background-image: none;
 }
-.card.panel stack entry { min-height: 30px; font-size: 13px; background-color: @wash; border-radius: 8px; }
+/* Settings, as a tab (settings.v). Its quiet text is @setmuted: 4.5:1 on light. */
+.setpage { background-color: @ground; }
+.carded .setpage { border-radius: 9px; }
+.setpage viewport { background: none; }
+.setnav { background-color: @frame; border-right: 1px solid @hairline; padding: 18px 10px; }
+.carded .setnav { border-radius: 9px 0 0 9px; }
+.setnav label.setname { font-size: 13px; font-weight: 600; padding: 0 8px 10px 8px; color: @ink; }
+.setnav .setfind {
+  min-height: 30px; margin-bottom: 10px; padding: 0 6px; border: 1px solid @faint; border-radius: 8px;
+  background-color: @ground;
+}
+.setnav .setfind entry {
+  min-height: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; outline: none;
+  background: none; color: @ink; font-size: 12.5px;
+}
+.setglyph { color: @setmuted; }
+.setnav button.section {
+  min-height: 28px; padding: 0 9px; border: none; border-radius: 8px; box-shadow: none;
+  background: none; color: @setmuted; font-size: 13px;
+}
+.setnav button.section:hover { background-color: @wash; color: @ink; }
+.setnav button.section.on { background-color: @hairline; color: @ink; font-weight: 500; }
+.setbody { color: @ink; }
+.setbody label.sethead { font-size: 17px; font-weight: 600; }
+.setbody label.sethint { font-size: 13px; color: @setmuted; }
+.setbody label.setgroup { font-size: 12px; font-weight: 600; color: @setmuted; padding: 0 2px; }
+.setbody .setbox { border: 1px solid @hairline; border-radius: 12px; background-color: @hover; }
+.setbody .setrow { padding: 12px 14px; }
+.setbody .setrow.divided { border-bottom: 1px solid @hairline; }
+.setbody label.settitle { font-size: 13px; font-weight: 500; }
+.setbody label.setdesc { font-size: 12px; color: @setmuted; }
+.setbody flowboxchild { padding: 0; background: none; outline: none; }
+.setbody button.pick, .setbody button.act {
+  min-height: 0; padding: 4px 10px; border: none; border-radius: 8px; box-shadow: none;
+  background-image: none; background-color: @wash; color: @ink; font-size: 12px;
+}
+.setbody button.act { padding: 3px 10px; }
+.setbody button.act:hover { background-color: @faint; }
+.setbody button.pick:hover { background-color: @hairline; }
+.setbody button.pick.on, .setbody button.pick.on:hover { background-color: @ink; color: @ground; }
+.setbody button.swatch:hover, .setbody button.wallpick:hover { box-shadow: inset 0 0 0 2px @setmuted; }
+.setbody button.swatch.on, .setbody button.wallpick.on { box-shadow: inset 0 0 0 2px @ink; }
+.setbody .keyword { min-height: 28px; }
+/* A box in a row has one line round it: its own, no inner frame. */
+.setbody entry {
+  min-height: 30px; padding: 0 8px; border: 1px solid @faint; border-radius: 8px; box-shadow: none;
+  outline: none; background-image: none; background-color: @ground; color: @ink; font-size: 12.5px;
+}
+.setbody entry:focus { border-color: @faint; box-shadow: none; }
+.setbody switch {
+  min-width: 34px; min-height: 20px; padding: 0; border: none; border-radius: 10px;
+  background-image: none; background-color: @faint; box-shadow: none; color: transparent; font-size: 0;
+}
+.setbody switch:hover { opacity: 0.85; }
+.setbody switch:checked { background-color: @ink; }
+.setbody switch slider {
+  min-width: 16px; min-height: 16px; margin: 2px; padding: 0; border: none; border-radius: 50%;
+  background-image: none; background-color: @ground; box-shadow: none;
+}
+.setbody button.shot { padding: 0; border: none; box-shadow: none; background: none; }
+.setbody .shotframe {
+  min-width: 66px; min-height: 36px; padding: 5px; border: 2px solid @hairline; border-radius: 8px;
+  background-color: @wash;
+}
+.setbody .shotframe.edge { padding: 0; min-width: 76px; min-height: 46px; }
+.setbody button.shot:hover .shotframe { border-color: @setmuted; }
+.setbody button.shot.on .shotframe { border-color: @ink; }
+.setbody .shotframe .bar { min-width: 16px; min-height: 5px; border-radius: 2px; background-color: @faint; }
+.setbody .shotframe.edge .bar { min-width: 22px; border-radius: 6px 0 0 6px; }
+.setbody .shotframe .pg { border-radius: 3px; background-color: @ground; }
+.setbody .shotframe.card .pg { border-radius: 5px; }
+.setbody .shotframe.edge .pg { border-radius: 0 6px 6px 0; }
+.setbody label.shotname { font-size: 12px; color: @setmuted; }
+.setbody button.shot.on label.shotname { color: @ink; font-weight: 600; }
+.gear { color: @muted; }
 '
 	for i, g in gradient_stops {
-		css += '.card button.flat.wallpick.w${i} { background-image: linear-gradient(160deg, ${g[1]}, ${g[2]}); }\n'
+		css += 'button.flat.wallpick.w${i} { background-image: linear-gradient(160deg, ${g[1]}, ${g[2]}); }\n'
 	}
 	for i, w in swatches {
-		css += '.card button.swatch.s${i} { background-color: ${w[0]}; }\n'
+		css += 'button.swatch.s${i} { background-color: ${w[0]}; }\n'
 	}
 	for i, c in group_colours {
 		css += 'label.dot.c${i} { background-color: ${c}; }\n'
@@ -1181,6 +1262,7 @@ struct Line {
 	icon    voidptr
 	live    bool
 	group   int
+	gear    bool // Settings, which shows the gear
 }
 
 // Draws the column (and the strip) from the model. Cheap enough to do whole,
@@ -1203,11 +1285,13 @@ fn render() {
 			icon:    t.icon
 			live:    t.id == s.active || t.id == s.split_l || t.id == s.split_r
 			group:   t.group
+			gear:    t.url == settings_url
 		}
 	}
 	// Restored tabs ask WebKit's icon store once, so they show their icon before they load.
 	for mut t in s.tabs {
-		if t.icon == unsafe { nil } && !t.asked_icon && t.view == unsafe { nil } && t.url != '' {
+		if t.icon == unsafe { nil } && !t.asked_icon && t.view == unsafe { nil } && t.url != ''
+			&& t.url != settings_url {
 			t.asked_icon = true
 			stored_icon(t.id, t.url)
 		}
@@ -1222,7 +1306,9 @@ fn render() {
 		}
 		C.gtk_widget_set_can_focus(b, 0)
 		C.gtk_widget_set_tooltip_text(b, cs(l.name))
-		C.gtk_container_add(b, if l.icon != unsafe { nil } {
+		C.gtk_container_add(b, if l.gear {
+			drawn('settings', 16)
+		} else if l.icon != unsafe { nil } {
 			picture(l.icon, 20)
 		} else {
 			C.gtk_label_new(cs(l.letter))
@@ -1364,6 +1450,11 @@ fn picture(p voidptr, size int) voidptr {
 
 // A row's icon, or its letter on a small tile.
 fn mark(l Line) voidptr {
+	if l.gear {
+		g := drawn('settings', 15)
+		add_class(g, 'gear')
+		return g
+	}
 	if l.icon != unsafe { nil } {
 		i := picture(l.icon, 16)
 		add_class(i, 'icon')
@@ -1466,6 +1557,10 @@ fn ensure_view(id u64) voidptr {
 	if t.view != unsafe { nil } {
 		return t.view
 	}
+	// Settings has no web page: nothing can script it.
+	if t.url == settings_url {
+		return unsafe { nil }
+	}
 	v := make_view(id, t.private, unsafe { nil })
 	t.view = v
 	C.gtk_stack_add_named(app.stack, v, cs('t${id}'))
@@ -1535,6 +1630,9 @@ fn show_tab(id u64) {
 	t.used = now()
 	if in_split {
 		show_split(s.split_l, s.split_r)
+	} else if t.url == settings_url {
+		unsplit_stage()
+		settings_show()
 	} else if t.url == '' && t.view == unsafe { nil } {
 		C.gtk_stack_set_visible_child_name(app.stack, c'blank')
 		paint_tiles()
@@ -1563,7 +1661,8 @@ fn show_tab(id u64) {
 fn new_tab(url string, private bool, after u64) u64 {
 	id := app.next
 	app.next++
-	mut t := blank_tab(id, url, '', false, private)
+	// A new tab is never made at Settings' address: open_settings() makes it one.
+	mut t := blank_tab(id, if url == settings_url { '' } else { url }, '', false, private)
 	t.group = joining(after, private)
 	insert_after(t, after)
 	return id
@@ -1595,6 +1694,9 @@ fn new_tab_and_field(private bool) {
 
 fn load_tab(id u64, url string) {
 	mut t := tab(id) or { return }
+	if !may_load(t.url, url) {
+		return
+	}
 	t.url = url
 	if t.view != unsafe { nil } {
 		page_open(t.view, url)
@@ -1631,7 +1733,7 @@ fn close_tab(id u64) {
 			u64(0)
 		}
 	}
-	if !t.private && t.url != '' {
+	if !t.private && t.url != '' && t.url != settings_url {
 		app.closed << SavedTab{
 			url:   t.url
 			title: t.title
@@ -1703,7 +1805,7 @@ fn paste_and_go() {
 
 fn on_paste(_ voidptr, text &char, _ voidptr) {
 	url := place_for(vstr(text), tmpl(), app.settings.keywords) or { return }
-	load_tab(active_id(), url)
+	load_tab(loadable(active_id()), url)
 }
 
 // Ctrl+Shift+[ / ] and Ctrl+Tab: along the row, wrapping.

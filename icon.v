@@ -21,13 +21,23 @@ const icon_paths = {
 	'down':      'M3.5 6 8 10.5 12.500 6'
 	'up':        'M3.5 10 8 5.5l4.500 4.500'
 	'right':     'M6 3.5 10.5 8 6 12.5'
+	'pen':       'M10.5 2.5 13.5 5.5 6.5 12.5 3 13l.5-3.5z'
+	'tabs':      'M4 4.5h6a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5zM5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7'
+	'globe':     'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0zM2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11'
+	'key':       'M8 8a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0zM8 8h5.5M11.5 8v2.2'
+	'shield':    'M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z'
+	'info':      'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0zM8 7.2v3.6M8 5.2v.2'
 }
 
 // One step of a path, absolute, in the grid's units.
 struct Step {
-	kind u8  // `M` move, `L` line, `A` arc of a circle, `Z` close
+	kind u8  // `M` move, `L` line, `A` arc of a circle, `C` curve, `Z` close
 	x    f64 // where it goes; an arc's centre
 	y    f64
+	x1   f64 // a curve's two control points
+	y1   f64
+	x2   f64
+	y2   f64
 	r    f64
 	from f64 // an arc's angles
 	to   f64
@@ -60,8 +70,8 @@ fn path_tokens(d string) []string {
 }
 
 // SVG path data as steps.
-// ponytail: M L H V A Z and their relative forms, and arcs of circles (rx = ry) only: the
-// set has no curves or ellipses. Teach it C/S/Q here when an icon needs one.
+// ponytail: M L H V A C Z and their relative forms, and arcs of circles (rx = ry) only: the
+// set has no smooth curves or ellipses. Teach it S/Q here when an icon needs one.
 fn path_steps(d string) []Step {
 	t := path_tokens(d)
 	mut out := []Step{}
@@ -84,6 +94,7 @@ fn path_steps(d string) []Step {
 		n := match cmd {
 			`H`, `h`, `V`, `v` { 1 }
 			`M`, `m`, `L`, `l` { 2 }
+			`C`, `c` { 6 }
 			`A`, `a` { 7 }
 			else { 0 }
 		}
@@ -109,6 +120,16 @@ fn path_steps(d string) []Step {
 			sx, sy = nx, ny
 			// Pairs after the first are lines.
 			cmd = if rel { `l` } else { `L` }
+		} else if n == 6 {
+			out << Step{
+				kind: `C`
+				x:    nx
+				y:    ny
+				x1:   ox + a[0]
+				y1:   oy + a[1]
+				x2:   ox + a[2]
+				y2:   oy + a[3]
+			}
 		} else if n == 7 {
 			out << arc_step(x, y, nx, ny, a[0], a[3] != 0, a[4] != 0)
 		} else {
@@ -179,6 +200,7 @@ fn on_icon_draw(w voidptr, cr voidptr, _ voidptr) int {
 			`M` { C.cairo_move_to(cr, s.x, s.y) }
 			`L` { C.cairo_line_to(cr, s.x, s.y) }
 			`Z` { C.cairo_close_path(cr) }
+			`C` { C.cairo_curve_to(cr, s.x1, s.y1, s.x2, s.y2, s.x, s.y) }
 			else {
 				if s.cw {
 					C.cairo_arc(cr, s.x, s.y, s.r, s.from, s.to)

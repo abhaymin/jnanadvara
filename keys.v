@@ -113,7 +113,7 @@ fn press(ev &C.GdkEventKey) bool {
 			`g` { find_step(true) }
 			`d` { duplicate(id) }
 			`y` { open_panel('history') }
-			`,` { open_panel('settings') }
+			`,` { open_settings() }
 			`r` { reload_active() }
 			`=`, `+` { zoom(0.1) }
 			`-` { zoom(-0.1) }

@@ -1,0 +1,628 @@
+// Settings, as a tab (SPEC › Settings is a tab): its address, the guards that keep it the
+// app's own, and its page: the sections down the left with "Find a setting", the chosen
+// section's settings in boxes. The rows are settings_entries()'s in ../antarjala/src/view.rs.
+module main
+
+import os
+
+const settings_url = 'search://settings'
+
+struct Section {
+	id    string
+	name  string
+	glyph string
+	gap   bool // a little space comes before it
+}
+
+const sections = [
+	Section{'general', 'General', 'settings', false},
+	Section{'appearance', 'Appearance', 'pen', false},
+	Section{'tabs', 'Tabs', 'tabs', false},
+	Section{'browsing', 'Browsing', 'globe', false},
+	Section{'privacy', 'Privacy', 'shield', true},
+	Section{'passwords', 'Passwords', 'key', false},
+	Section{'extensions', 'Extensions', 'puzzle', false},
+	Section{'about', 'About', 'info', true},
+]
+
+// One setting as the page draws it: its title and a line of what it does, with its
+// control (by `key`, none when '') at the right, or under the words when `below`.
+struct SettingEntry {
+	section string
+	group   string
+	title   string
+	desc    string
+	key     string
+	below   bool
+}
+
+// ---- the guards ----
+
+// Only the app opens Settings: nothing loads a tab to its address, or away from it.
+fn may_load(from string, to string) bool {
+	return from != settings_url && to != settings_url
+}
+
+fn is_settings(id u64) bool {
+	t := tab(id) or { return false }
+	return t.url == settings_url
+}
+
+// What is typed on the Settings tab opens in a tab beside it.
+fn loadable(id u64) u64 {
+	return if is_settings(id) { new_tab('', false, id) } else { id }
+}
+
+// The Settings tab already in this space, else a new one beside this tab.
+fn open_settings() {
+	close_panel()
+	field_close()
+	for t in cur().tabs {
+		if t.url == settings_url {
+			show_tab(t.id)
+			return
+		}
+	}
+	id := new_tab('', false, active_id())
+	mut t := tab(id) or { return }
+	t.url = settings_url
+	t.title = 'Settings'
+	show_tab(id)
+}
+
+// ---- what the page shows ----
+
+fn section_name(id string) string {
+	return (sections.filter(it.id == id)[0] or { sections[0] }).name
+}
+
+// Every setting, in order: some only while another is set as they need.
+fn setting_entries(s Settings, spaces string) []SettingEntry {
+	mut out := []SettingEntry{}
+	out << SettingEntry{'general', 'Search', 'Search engine', 'Where words typed in the field are searched', 'engine', true}
+	out << SettingEntry{'general', 'Search', 'Translate pages to', "Translate Page sends the page's address to Google", 'translate_to', true}
+	out << SettingEntry{'general', 'Search', 'Site keywords', 'Type a keyword and words, like “yt cats”, to search that site directly', 'keywords', true}
+	out << SettingEntry{'general', 'Links', 'Peek at links', 'Shift-click a link to see it in a card over the page', 'peek', false}
+
+	out << SettingEntry{'appearance', 'Window', 'Light or dark', 'System follows your desktop', 'theme', false}
+	out << SettingEntry{'appearance', 'Window', 'Glass', 'What is behind the window shows through the column and the frame, blurred', 'glass', false}
+	if s.glass {
+		out << SettingEntry{'appearance', 'Window', 'Transparency', 'How much of the desktop shows through', 'glass_clear', false}
+	}
+	out << SettingEntry{'appearance', 'Pages', 'Darken pages that stay light', 'In dark mode, pages with no dark look of their own are darkened', 'dusk', false}
+	out << SettingEntry{'appearance', 'Background', 'Behind a blank tab', 'Pastel, noir, or a picture of your own', 'wall', true}
+	if s.wall != 'none' {
+		out << SettingEntry{'appearance', 'Background', 'Strength', 'How strongly the background shows', 'wall_strength', false}
+		out << SettingEntry{'appearance', 'Background', 'Behind the column too', 'On a blank tab, with Glass off', 'wall_behind', false}
+	}
+
+	out << SettingEntry{'tabs', 'Window', 'Tabs', 'Across the top, or down a side as a column', 'where', true}
+	out << SettingEntry{'tabs', 'Window', 'The page', 'As a card leaves a little room around the page, with rounded corners', 'page_card', true}
+	out << SettingEntry{'tabs', 'Window', 'Hide the column until the pointer reaches the edge', 'The page takes the whole window', 'side_hides', false}
+	out << SettingEntry{'tabs', 'Tabs', 'Hide the New tab row', 'Open a new tab with the keyboard or the plus instead', 'hide_new_tab_row', false}
+	out << SettingEntry{'tabs', 'Tabs', 'Site tiles on a new tab', 'The sites in the Home folder of your bookmarks', 'tiles', false}
+	out << SettingEntry{'tabs', 'Tabs', 'Split View', 'Two pages side by side (Ctrl+Alt+N)', 'split_view', false}
+
+	out << SettingEntry{'browsing', 'Memory', 'Put tabs to sleep after', 'A sleeping tab frees its memory and wakes when you open it', 'sleep_minutes', false}
+	out << SettingEntry{'browsing', 'Memory', 'Keep selected sites awake', 'Sites you mark under their address never sleep', 'keep_awake', false}
+	out << SettingEntry{'browsing', 'Spaces', "This space's name", 'Spaces: ${spaces}. Switch with Alt+1–9', 'space_name', true}
+
+	paused_on := if s.shield_paused.len == 0 { 'none' } else { s.shield_paused.join(', ') }
+	out << SettingEntry{'privacy', 'Blocking', 'Block ads and trackers', 'Paused on: ${paused_on}. Pause it for a site under its address (Ctrl+L)', 'shield', false}
+	out << SettingEntry{'privacy', 'Data', 'Cookies and site data', 'Clearing signs you out of sites', 'clear_data', false}
+
+	out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'passwords', false}
+	out << SettingEntry{'extensions', '', 'Chrome extensions', 'Add from the Chrome Web Store or a folder, pin, turn off or remove', 'extensions', false}
+
+	out << SettingEntry{'about', '', 'Jñānadvāra', '“The door of knowledge”: a quiet web browser. GTK draws the browser; WebKitGTK draws the pages.', '', false}
+	out << SettingEntry{'about', '', 'The idea', 'Jñānadvāra began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.', '', false}
+	out << SettingEntry{'about', '', 'Your files', home(), '', false}
+	out << SettingEntry{'about', '', 'Credits', 'Reader script and ad-block rules come from Search by Office Commun, MIT licence.', '', false}
+	return out
+}
+
+// The page's title and rows: the section's settings, or with words in Find every setting
+// whose title or line has them, each grouped under its section's name.
+fn settings_shown(all []SettingEntry, section string, find string) (string, []SettingEntry) {
+	words := find.trim_space().to_lower()
+	if words == '' {
+		return section_name(section), all.filter(it.section == section)
+	}
+	mut hits := []SettingEntry{}
+	for e in all {
+		if e.title.to_lower().contains(words) || e.desc.to_lower().contains(words) {
+			hits << SettingEntry{
+				...e
+				group: section_name(e.section)
+			}
+		}
+	}
+	return if hits.len == 0 {
+		'Nothing matches “${words}”'
+	} else {
+		'Settings matching “${words}”'
+	}, hits
+}
+
+// ---- the page ----
+
+// Made the first time Settings is shown: the nav and Find stay, the rest is drawn by fill.
+fn settings_page() {
+	if app.set_page != unsafe { nil } {
+		return
+	}
+	page := hbox(0)
+	add_class(page, 'setpage')
+	nav := vbox(2)
+	add_class(nav, 'setnav')
+	C.gtk_widget_set_size_request(nav, 216, -1)
+	name := label('Settings')
+	add_class(name, 'setname')
+	pack(nav, name, false, 0)
+	// The box is the line around the icon and the entry; the entry has no frame of its own.
+	find := hbox(4)
+	add_class(find, 'setfind')
+	glass := drawn('search', 13)
+	add_class(glass, 'setglyph')
+	pack(find, glass, false, 0)
+	app.set_find = C.gtk_entry_new()
+	C.gtk_entry_set_placeholder_text(app.set_find, c'Find a setting')
+	pack(find, app.set_find, true, 0)
+	pack(nav, find, false, 0)
+	app.set_nav = vbox(2)
+	pack(nav, app.set_nav, false, 0)
+	pack(page, nav, false, 0)
+	// ponytail: a fixed 560 px column, centred; GTK3 has no max-width (libhandy's HdyClamp would).
+	app.set_body = vbox(22)
+	add_class(app.set_body, 'setbody')
+	C.gtk_widget_set_size_request(app.set_body, 560, -1)
+	C.gtk_widget_set_halign(app.set_body, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_margin_top(app.set_body, 26)
+	C.gtk_widget_set_margin_bottom(app.set_body, 26)
+	C.gtk_widget_set_margin_start(app.set_body, 40)
+	C.gtk_widget_set_margin_end(app.set_body, 40)
+	body := scrolled(app.set_body)
+	C.gtk_scrolled_window_set_policy(body, C.GTK_POLICY_AUTOMATIC, C.GTK_POLICY_AUTOMATIC)
+	pack(page, body, true, 0)
+	if app.set_section == '' {
+		app.set_section = 'general'
+	}
+	connect(app.set_find, 'changed', on_settings_find, unsafe { nil })
+	app.set_page = page
+	C.gtk_stack_add_named(app.stack, page, c'settings')
+	C.gtk_widget_show_all(page)
+}
+
+fn settings_show() {
+	settings_page()
+	settings_fill()
+	C.gtk_stack_set_visible_child_name(app.stack, c'settings')
+}
+
+// Drawn again after a click changes what is shown (a row comes or goes, a chip lights),
+// never while a box on it is being typed in.
+fn settings_soon() {
+	if app.set_soon {
+		return
+	}
+	app.set_soon = true
+	C.g_idle_add(on_settings_soon, unsafe { nil })
+}
+
+fn on_settings_soon(_ voidptr) int {
+	settings_fill()
+	return 0
+}
+
+fn on_settings_find(_ voidptr, _ voidptr) {
+	settings_fill()
+}
+
+fn on_section(b voidptr, _ voidptr) {
+	app.set_section = get_str(b, c'section')
+	C.gtk_entry_set_text(app.set_find, c'')
+	settings_soon()
+}
+
+fn settings_fill() {
+	app.set_soon = false
+	if app.set_page == unsafe { nil } {
+		return
+	}
+	find := entry_text(app.set_find)
+	clear(app.set_nav)
+	for sec in sections {
+		b := C.gtk_button_new()
+		add_class(b, 'section')
+		pointer(b)
+		set_class(b, 'on', find.trim_space() == '' && sec.id == app.set_section)
+		C.gtk_widget_set_can_focus(b, 0)
+		line := hbox(9)
+		pack(line, drawn(sec.glyph, 15), false, 0)
+		pack(line, label(sec.name), true, 0)
+		C.gtk_container_add(b, line)
+		if sec.gap {
+			C.gtk_widget_set_margin_top(b, 8)
+		}
+		set_str(b, c'section', sec.id)
+		connect(b, 'clicked', on_section, unsafe { nil })
+		pack(app.set_nav, b, false, 0)
+	}
+	C.gtk_widget_show_all(app.set_nav)
+
+	clear(app.set_body)
+	all := setting_entries(app.settings, app.spaces.map(it.name).join(', '))
+	title, shown := settings_shown(all, app.set_section, find)
+	head := label(title)
+	add_class(head, 'sethead')
+	pack(app.set_body, head, false, 0)
+	if shown.len == 0 {
+		hint := label('Try another word, like “glass”, “keywords” or “sleep”.')
+		add_class(hint, 'sethint')
+		pack(app.set_body, hint, false, 0)
+	}
+	mut group := ''
+	mut box := unsafe { nil }
+	mut last := unsafe { nil }
+	for e in shown {
+		if box == unsafe { nil } || e.group != group {
+			group = e.group
+			lot := vbox(6)
+			if group != '' {
+				g := label(group)
+				add_class(g, 'setgroup')
+				pack(lot, g, false, 0)
+			}
+			box = vbox(0)
+			add_class(box, 'setbox')
+			pack(lot, box, false, 0)
+			pack(app.set_body, lot, false, 0)
+		} else {
+			add_class(last, 'divided')
+		}
+		last = setting_row(e)
+		pack(box, last, false, 0)
+	}
+	C.gtk_widget_show_all(app.set_body)
+}
+
+fn wrapped(text string, css string) voidptr {
+	l := label(text)
+	add_class(l, css)
+	C.gtk_label_set_line_wrap(l, 1)
+	C.gtk_label_set_line_wrap_mode(l, C.PANGO_WRAP_WORD_CHAR)
+	C.gtk_label_set_max_width_chars(l, 64)
+	return l
+}
+
+fn setting_row(e SettingEntry) voidptr {
+	words := vbox(2)
+	pack(words, wrapped(e.title, 'settitle'), false, 0)
+	if e.desc != '' {
+		pack(words, wrapped(e.desc, 'setdesc'), false, 0)
+	}
+	row := if e.below { vbox(10) } else { hbox(12) }
+	add_class(row, 'setrow')
+	pack(row, words, !e.below, 0)
+	control := setting_control(e.key)
+	if control != unsafe { nil } {
+		if !e.below {
+			C.gtk_widget_set_valign(control, C.GTK_ALIGN_CENTER)
+		}
+		pack(row, control, false, 0)
+	}
+	return row
+}
+
+// An on/off setting's state, by its name in settings.json.
+fn setting_on(key string) bool {
+	s := app.settings
+	return match key {
+		'peek' { s.peek }
+		'glass' { s.glass }
+		'dusk' { s.dusk }
+		'wall_behind' { s.wall_behind }
+		'side_hides' { s.side_hides }
+		'hide_new_tab_row' { s.hide_new_tab_row }
+		'tiles' { s.tiles }
+		'split_view' { s.split_view }
+		'keep_awake' { s.keep_awake }
+		'shield' { s.shield }
+		else { false }
+	}
+}
+
+fn setting_control(key string) voidptr {
+	s := app.settings
+	return match key {
+		'' {
+			unsafe { nil }
+		}
+		'engine' {
+			mut kinds := engines.map([it.id, it.name])
+			kinds << ['custom', 'Custom']
+			b := vbox(8)
+			pack(b, picks(key, kinds, s.engine), false, 0)
+			if s.engine == 'custom' {
+				pack(b, setting_entry('custom_engine', s.custom_engine, 'Custom engine: kagi.com/search?q=%s'),
+					false, 0)
+			}
+			b
+		}
+		'translate_to' {
+			desk := desktop_lang(os.getenv('LANG'))
+			picks(key, [['', "This desktop's (${desk})"], ['en', 'English'], ['es', 'Spanish'],
+				['fr', 'French'], ['de', 'German'], ['hi', 'Hindi'], ['ja', 'Japanese'],
+				['zh-CN', 'Chinese']], s.translate_to)
+		}
+		'keywords' {
+			keywords_box()
+		}
+		'theme' {
+			picks(key, [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], s.theme)
+		}
+		'glass_clear' {
+			picks(key, [['0', 'Tinted'], ['0.5', 'Half'], ['1', 'Clear']], clear_id(s.glass_clear))
+		}
+		'wall' {
+			wall_box()
+		}
+		'wall_strength' {
+			picks(key, [['1', '100%'], ['0.7', '70%'], ['0.4', '40%']], strength_id(s.wall_strength))
+		}
+		'where' {
+			shots(key, [['top', 'Top'], ['left', 'Left'], ['right', 'Right']], if s.layout == 'top' {
+				'top'
+			} else {
+				s.side_position
+			})
+		}
+		'page_card' {
+			shots(key, [['card', 'As a card'], ['edge', 'Edge to edge']], if s.page_card {
+				'card'
+			} else {
+				'edge'
+			})
+		}
+		'sleep_minutes' {
+			picks(key, [['15', '15 min'], ['30', '30 min'], ['60', 'An hour'], ['0', 'Never']],
+				s.sleep_minutes.str())
+		}
+		'space_name' {
+			setting_entry(key, cur().name, "This space's name")
+		}
+		'clear_data' {
+			act_button('Clear', on_clear_data)
+		}
+		'passwords' {
+			act_button('Show', on_show_passwords)
+		}
+		'extensions' {
+			act_button('Manage', on_ext_door)
+		}
+		else {
+			sw := C.gtk_switch_new()
+			C.gtk_switch_set_active(sw, gb(setting_on(key)))
+			set_str(sw, c'key', key)
+			connect(sw, 'state-set', on_setting_switch, unsafe { nil })
+			pointer(sw)
+			sw
+		}
+	}
+}
+
+fn act_button(text string, handler voidptr) voidptr {
+	b := flat_button(text)
+	pointer(b)
+	add_class(b, 'act')
+	C.gtk_widget_set_valign(b, C.GTK_ALIGN_CENTER)
+	connect(b, 'clicked', handler, unsafe { nil })
+	return b
+}
+
+fn on_show_passwords(_ voidptr, _ voidptr) {
+	open_panel('passwords')
+}
+
+fn setting_entry(key string, text string, hint string) voidptr {
+	e := C.gtk_entry_new()
+	C.gtk_entry_set_text(e, cs(text))
+	C.gtk_entry_set_placeholder_text(e, cs(hint))
+	set_str(e, c'key', key)
+	connect(e, 'changed', on_setting_text, unsafe { nil })
+	return e
+}
+
+// Chips (and the background's samples) that wrap at the row's width.
+fn flow() voidptr {
+	f := C.gtk_flow_box_new()
+	add_class(f, 'flow')
+	C.gtk_flow_box_set_selection_mode(f, C.GTK_SELECTION_NONE)
+	C.gtk_flow_box_set_homogeneous(f, 0)
+	C.gtk_flow_box_set_max_children_per_line(f, 30)
+	C.gtk_flow_box_set_column_spacing(f, 4)
+	C.gtk_flow_box_set_row_spacing(f, 4)
+	return f
+}
+
+// A thing to click that sets `key` to `value`.
+fn pick_of(b voidptr, key string, value string, on bool) voidptr {
+	pointer(b)
+	C.gtk_widget_set_halign(b, C.GTK_ALIGN_START)
+	set_class(b, 'on', on)
+	set_str(b, c'key', key)
+	set_str(b, c'value', value)
+	connect(b, 'clicked', on_pick, unsafe { nil })
+	return b
+}
+
+// One choice of a few, as chips in a row.
+fn picks(key string, options [][]string, now string) voidptr {
+	f := flow()
+	// A few stay on one line, as they do at a row's right; more wrap.
+	if options.len <= 4 {
+		C.gtk_flow_box_set_min_children_per_line(f, u32(options.len))
+	}
+	for o in options {
+		c := flat_button(o[1])
+		add_class(c, 'pick')
+		C.gtk_container_add(f, pick_of(c, key, o[0], o[0] == now))
+	}
+	return f
+}
+
+fn on_pick(b voidptr, _ voidptr) {
+	set_setting(get_str(b, c'key'), get_str(b, c'value'))
+	settings_changed()
+	settings_soon()
+}
+
+// One choice of a few, each a small picture of the window it gives.
+fn shots(key string, options [][]string, now string) voidptr {
+	row := hbox(10)
+	for o in options {
+		b := C.gtk_button_new()
+		add_class(b, 'shot')
+		C.gtk_widget_set_can_focus(b, 0)
+		inner := vbox(5)
+		pack(inner, shot_of(o[0]), false, 0)
+		name := C.gtk_label_new(cs(o[1]))
+		add_class(name, 'shotname')
+		pack(inner, name, false, 0)
+		C.gtk_container_add(b, inner)
+		pack(row, pick_of(b, key, o[0], o[0] == now), false, 0)
+	}
+	return row
+}
+
+fn shot_of(kind string) voidptr {
+	f := if kind == 'top' { vbox(4) } else { hbox(if kind == 'edge' { 0 } else { 4 }) }
+	add_class(f, 'shotframe')
+	bar := vbox(0)
+	add_class(bar, 'bar')
+	page := vbox(0)
+	add_class(page, 'pg')
+	match kind {
+		'top' {
+			pack(f, bar, false, 0)
+			pack(f, page, true, 0)
+		}
+		'right' {
+			pack(f, page, true, 0)
+			pack(f, bar, false, 0)
+		}
+		else {
+			pack(f, bar, false, 0)
+			pack(f, page, true, 0)
+		}
+	}
+	add_class(f, kind)
+	return f
+}
+
+// The background: a kind, then its gradients or colours, then the colour or picture typed.
+fn wall_box() voidptr {
+	s := app.settings
+	b := vbox(8)
+	pack(b, picks('wall', [['none', 'Off'], ['colour', 'A colour'], ['gradient', 'A gradient'],
+		['picture', 'A picture']], s.wall), false, 0)
+	chosen := s.wall_value.to_lower()
+	if s.wall == 'gradient' {
+		f := flow()
+		for i, g in gradient_stops {
+			c := flat_button(g[0])
+			add_class(c, 'wallpick', 'w${i}')
+			C.gtk_container_add(f, pick_of(c, 'wall_value', g[0], chosen == g[0]))
+		}
+		pack(b, f, false, 0)
+	}
+	if s.wall == 'colour' {
+		f := flow()
+		for i, w in swatches {
+			c := C.gtk_button_new()
+			add_class(c, 'swatch', 's${i}')
+			C.gtk_widget_set_tooltip_text(c, cs('${w[1]} ${w[0]}'))
+			C.gtk_container_add(f, pick_of(c, 'wall_value', w[0], chosen == w[0].to_lower()))
+		}
+		pack(b, f, false, 0)
+	}
+	if s.wall in ['colour', 'picture'] {
+		pack(b, setting_entry('wall_value', s.wall_value, "#hex, or a picture's path"), false,
+			0)
+	}
+	return b
+}
+
+// Site keywords (Keyword.swift): word, its site, Delete; then two boxes and Add.
+fn keywords_box() voidptr {
+	b := vbox(0)
+	app.keyword_list = vbox(0)
+	pack(b, app.keyword_list, false, 0)
+	fill_keywords()
+	line := hbox(6)
+	C.gtk_widget_set_margin_top(line, 6)
+	app.keyword_word = C.gtk_entry_new()
+	C.gtk_entry_set_placeholder_text(app.keyword_word, c'yt')
+	C.gtk_entry_set_width_chars(app.keyword_word, 6)
+	pack(line, app.keyword_word, false, 0)
+	app.keyword_where = C.gtk_entry_new()
+	C.gtk_entry_set_placeholder_text(app.keyword_where, c'youtube.com/results?search_query=%s')
+	pack(line, app.keyword_where, true, 0)
+	pack(line, act_button('Add', on_keyword_add), false, 0)
+	pack(b, line, false, 0)
+	app.keyword_why = label('')
+	add_class(app.keyword_why, 'setdesc')
+	C.gtk_widget_set_no_show_all(app.keyword_why, 1)
+	pack(b, app.keyword_why, false, 4)
+	connect(app.keyword_word, 'activate', on_keyword_add, unsafe { nil })
+	connect(app.keyword_where, 'activate', on_keyword_add, unsafe { nil })
+	return b
+}
+
+fn fill_keywords() {
+	clear(app.keyword_list)
+	for k in app.settings.keywords {
+		line := hbox(10)
+		add_class(line, 'keyword')
+		word := label(k.keyword)
+		add_class(word, 'settitle')
+		C.gtk_widget_set_size_request(word, 60, -1)
+		pack(line, word, false, 0)
+		site := label(site_name(k.template))
+		add_class(site, 'setdesc')
+		C.gtk_label_set_ellipsize(site, C.PANGO_ELLIPSIZE_END)
+		pack(line, site, true, 0)
+		del := act_button('Delete', on_keyword_delete)
+		set_str(del, c'word', k.keyword)
+		pack(line, del, false, 0)
+		pack(app.keyword_list, line, false, 0)
+	}
+	C.gtk_widget_show_all(app.keyword_list)
+}
+
+// GTK3's CSS has no cursor: a hand while the pointer is over something to click.
+fn pointer(w voidptr) {
+	C.gtk_widget_add_events(w, C.GDK_ENTER_NOTIFY_MASK | C.GDK_LEAVE_NOTIFY_MASK)
+	connect(w, 'enter-notify-event', on_pointer_in, unsafe { nil })
+	connect(w, 'leave-notify-event', on_pointer_out, unsafe { nil })
+}
+
+fn on_pointer_in(w voidptr, _ voidptr, _ voidptr) int {
+	gw := C.gtk_widget_get_window(w)
+	if gw != unsafe { nil } {
+		hand := C.gdk_cursor_new_from_name(C.gdk_window_get_display(gw), c'pointer')
+		C.gdk_window_set_cursor(gw, hand)
+		if hand != unsafe { nil } {
+			C.g_object_unref(hand)
+		}
+	}
+	return 0
+}
+
+fn on_pointer_out(w voidptr, _ voidptr, _ voidptr) int {
+	gw := C.gtk_widget_get_window(w)
+	if gw != unsafe { nil } {
+		C.gdk_window_set_cursor(gw, unsafe { nil })
+	}
+	return 0
+}

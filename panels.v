@@ -1,5 +1,5 @@
-// The cards over the page: history, bookmarks, downloads, passwords,
-// settings, what is hidden here. Also find, split view and downloads.
+// The cards over the page: history, bookmarks, downloads, passwords, what is
+// hidden here. Also the settings themselves, find, split view and downloads.
 module main
 
 import os
@@ -135,7 +135,7 @@ fn open_panel(which string) {
 		'passwords' { passwords_panel() }
 		'hidden' { hidden_panel() }
 		'extensions' { extensions_panel() }
-		else { settings_panel() }
+		else { return }
 	}
 	reveal(app.panel)
 }
@@ -307,83 +307,7 @@ fn reload_active() {
 	}
 }
 
-// ---- settings ----
-
-fn settings_panel() {
-	panel_head('Settings')
-	stack := C.gtk_stack_new()
-	switcher := C.gtk_stack_switcher_new()
-	C.gtk_stack_switcher_set_stack(switcher, stack)
-	C.gtk_widget_set_halign(switcher, C.GTK_ALIGN_START)
-	pack(app.panel, switcher, false, 4)
-	pack(app.panel, scrolled(stack), true, 0)
-	s := app.settings
-
-	general := section()
-	mut kinds := engines.map([it.id, it.name])
-	kinds << ['custom', 'Custom']
-	choice_row(general, 'Search engine', kinds, s.engine, 'engine')
-	text_row(general, 'Custom engine address (%s or {searchTerms})', s.custom_engine, 'custom_engine')
-	keywords_rows(general)
-	toggle_row(general, 'Peek at links (Shift-click)', s.peek, 'peek')
-	translate_chips(general)
-	C.gtk_stack_add_titled(stack, general, c'general', c'General')
-
-	look := section()
-	choice_row(look, 'Appearance', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], s.theme, 'theme')
-	toggle_row(look, 'Darken pages that stay light (when dark)', s.dusk, 'dusk')
-	toggle_row(look, 'Glass: what is behind the window shows through the column', s.glass, 'glass')
-	choice_row(look, 'Transparency', [['0', 'Tinted'], ['0.5', 'Half'], ['1', 'Clear']], clear_id(s.glass_clear),
-		'glass_clear')
-	wall := choice_row(look, 'Background', [['none', 'Off'], ['colour', 'A colour'],
-		['gradient', 'A gradient'], ['picture', 'A picture']], s.wall, 'wall')
-	picks := vbox(6)
-	pack(look, picks, false, 0)
-	value := text_row(look, 'Colour (#hex), gradient or picture path', s.wall_value, 'wall_value')
-	wall_picks(picks, wall, value)
-	choice_row(look, 'Strength', [['1', '100%'], ['0.7', '70%'], ['0.4', '40%']], strength_id(s.wall_strength),
-		'wall_strength')
-	toggle_row(look, 'Behind the sidebar (on a blank tab, with Glass off)', s.wall_behind,
-		'wall_behind')
-	C.gtk_stack_add_titled(stack, look, c'look', c'Appearance')
-
-	tabs := section()
-	choice_row(tabs, 'Tabs', [['side', 'Down the side'], ['top', 'Across the top']], s.layout,
-		'layout')
-	choice_row(tabs, 'The page', [['card', 'As a card'], ['edge', 'Edge to edge']], if s.page_card {
-		'card'
-	} else {
-		'edge'
-	}, 'page_card')
-	choice_row(tabs, 'Sidebar on', [['left', 'The left'], ['right', 'The right']], s.side_position,
-		'side_position')
-	toggle_row(tabs, 'Hide the sidebar until the pointer is at its edge', s.side_hides, 'side_hides')
-	toggle_row(tabs, 'Hide the New tab row', s.hide_new_tab_row, 'hide_new_tab_row')
-	toggle_row(tabs, 'Site tiles on a new tab', s.tiles, 'tiles')
-	toggle_row(tabs, 'Split View (Ctrl+Alt+N)', s.split_view, 'split_view')
-	toggle_row(tabs, 'Keep selected sites awake', s.keep_awake, 'keep_awake')
-	choice_row(tabs, 'Put tabs to sleep after', [['15', '15 minutes'], ['30', '30 minutes'],
-		['60', 'An hour'], ['0', 'Never']], s.sleep_minutes.str(), 'sleep_minutes')
-	names := app.spaces.map(it.name).join(', ')
-	text_row(tabs, "This space's name (spaces: ${names}; Alt+1–9)", cur().name, 'space_name')
-	C.gtk_stack_add_titled(stack, tabs, c'tabs', c'Tabs')
-
-	privacy := section()
-	toggle_row(privacy, 'Block ads and trackers', s.shield, 'shield')
-	paused_on := if s.shield_paused.len == 0 { 'none' } else { s.shield_paused.join(', ') }
-	note(privacy, "Paused on: ${paused_on}. Use the switch under a site's address (Ctrl+L).")
-	wipe := flat_button('Clear Cookies and Site Data')
-	C.gtk_widget_set_halign(wipe, C.GTK_ALIGN_START)
-	connect(wipe, 'clicked', on_clear_data, unsafe { nil })
-	pack(privacy, wipe, false, 4)
-	C.gtk_stack_add_titled(stack, privacy, c'privacy', c'Privacy')
-
-	about := section()
-	note(about, 'Jñānadvāra, on Linux: a replica of driceroland/Search in V (GTK3 + WebKitGTK).')
-	note(about, 'Your files: ${home()}')
-	note(about, 'Reader script and ad-block rules: Search by Office Commun, MIT licence.')
-	C.gtk_stack_add_titled(stack, about, c'about', c'About')
-}
+// ---- settings (the page is settings.v) ----
 
 fn on_clear_data(_ voidptr, _ voidptr) {
 	m := C.webkit_web_context_get_website_data_manager(app.context)
@@ -403,47 +327,6 @@ fn strength_id(k f32) string {
 	} else {
 		'0.4'
 	}
-}
-
-// Site keywords (Keyword.swift): word · name · Delete, then two fields and Add.
-fn keywords_rows(b voidptr) {
-	head := label('Site keywords: type the word, a space, then what to look for')
-	pack(b, head, false, 4)
-	app.keyword_list = vbox(2)
-	pack(b, app.keyword_list, false, 0)
-	fill_keywords()
-	line := hbox(6)
-	app.keyword_word = C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(app.keyword_word, c'yt')
-	C.gtk_entry_set_width_chars(app.keyword_word, 6)
-	pack(line, app.keyword_word, false, 0)
-	app.keyword_where = C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(app.keyword_where, c'youtube.com/results?search_query=%s')
-	pack(line, app.keyword_where, true, 0)
-	add := flat_button('Add')
-	pack(line, add, false, 0)
-	pack(b, line, false, 0)
-	app.keyword_why = label('')
-	add_class(app.keyword_why, 'sub')
-	C.gtk_widget_set_no_show_all(app.keyword_why, 1)
-	pack(b, app.keyword_why, false, 0)
-	connect(add, 'clicked', on_keyword_add, unsafe { nil })
-	connect(app.keyword_word, 'activate', on_keyword_add, unsafe { nil })
-	connect(app.keyword_where, 'activate', on_keyword_add, unsafe { nil })
-}
-
-fn fill_keywords() {
-	clear(app.keyword_list)
-	for k in app.settings.keywords {
-		line := hbox(8)
-		pack(line, label('${k.keyword} · ${site_name(k.template)}'), true, 0)
-		del := flat_button('Delete')
-		set_str(del, c'word', k.keyword)
-		connect(del, 'clicked', on_keyword_delete, unsafe { nil })
-		pack(line, del, false, 0)
-		pack(app.keyword_list, line, false, 0)
-	}
-	C.gtk_widget_show_all(app.keyword_list)
 }
 
 // Add refuses, saying why, as Settings does in Search.
@@ -470,31 +353,6 @@ fn on_keyword_delete(b voidptr, _ voidptr) {
 	save_soon()
 }
 
-// Translate to, as chips: the desktop's language first, then a few others.
-fn translate_chips(b voidptr) {
-	pack(b, label('Translate Page (Google) translates to'), false, 4)
-	chips := hbox(4)
-	desk := desktop_lang(os.getenv('LANG'))
-	for o in [['', 'Desktop (${desk})'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'],
-		['de', 'German'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['zh-CN', 'Chinese']] {
-		c := flat_button(o[1])
-		add_class(c, 'choice')
-		set_class(c, 'on', o[0] == app.settings.translate_to)
-		set_str(c, c'lang', o[0])
-		connect(c, 'clicked', on_translate_chip, unsafe { nil })
-		pack(chips, c, false, 0)
-	}
-	pack(b, chips, false, 0)
-}
-
-fn on_translate_chip(c voidptr, _ voidptr) {
-	app.settings.translate_to = get_str(c, c'lang')
-	for other in children_of(C.gtk_widget_get_parent(c)) {
-		set_class(other, 'on', get_str(other, c'lang') == app.settings.translate_to)
-	}
-	save_soon()
-}
-
 // The Transparency choice nearest the saved amount.
 fn clear_id(clear f32) string {
 	return if clear < 0.25 {
@@ -506,21 +364,6 @@ fn clear_id(clear f32) string {
 	}
 }
 
-fn section() voidptr {
-	b := vbox(6)
-	C.gtk_widget_set_margin_start(b, 10)
-	C.gtk_widget_set_margin_end(b, 10)
-	C.gtk_widget_set_margin_top(b, 8)
-	return b
-}
-
-fn note(b voidptr, text string) {
-	l := label(text)
-	add_class(l, 'sub')
-	C.gtk_label_set_line_wrap(l, 1)
-	pack(b, l, false, 2)
-}
-
 fn settings_changed() {
 	apply_theme()
 	apply_layout()
@@ -530,12 +373,13 @@ fn settings_changed() {
 	save_soon()
 }
 
-// One setting, by its name in settings.json (and the space's name).
+// One setting, by its name in settings.json (and the space's name, and where the tabs go).
 fn set_setting(key string, v string) {
 	on := v == 'true'
 	match key {
 		'engine' { app.settings.engine = v }
 		'custom_engine' { app.settings.custom_engine = v }
+		'translate_to' { app.settings.translate_to = v }
 		'theme' { app.settings.theme = v }
 		'dusk' { app.settings.dusk = on }
 		'wall' { app.settings.wall = v }
@@ -555,6 +399,12 @@ fn set_setting(key string, v string) {
 		'hide_new_tab_row' { app.settings.hide_new_tab_row = on }
 		'tiles' { app.settings.tiles = on }
 		'page_card' { app.settings.page_card = v == 'card' }
+		'where' {
+			app.settings.layout = if v == 'top' { 'top' } else { 'side' }
+			if v != 'top' {
+				app.settings.side_position = v
+			}
+		}
 		'space_name' {
 			if v.trim_space() != '' {
 				mut s := cur()
@@ -565,106 +415,11 @@ fn set_setting(key string, v string) {
 	}
 }
 
-fn row_label(b voidptr, text string) voidptr {
-	line := hbox(8)
-	pack(line, label(text), true, 0)
-	pack(b, line, false, 0)
-	return line
-}
-
-fn toggle_row(b voidptr, text string, on bool, key string) {
-	line := row_label(b, text)
-	s := C.gtk_switch_new()
-	C.gtk_switch_set_active(s, gb(on))
-	set_str(s, c'key', key)
-	connect(s, 'state-set', on_setting_switch, unsafe { nil })
-	pack(line, s, false, 0)
-}
-
 fn on_setting_switch(s voidptr, state int, _ voidptr) int {
 	set_setting(get_str(s, c'key'), if state != 0 { 'true' } else { 'false' })
 	settings_changed()
+	settings_soon()
 	return 0
-}
-
-fn choice_row(b voidptr, text string, options [][]string, now_id string, key string) voidptr {
-	line := row_label(b, text)
-	c := C.gtk_combo_box_text_new()
-	for o in options {
-		C.gtk_combo_box_text_append(c, cs(o[0]), cs(o[1]))
-	}
-	C.gtk_combo_box_set_active_id(c, cs(now_id))
-	set_str(c, c'key', key)
-	connect(c, 'changed', on_setting_choice, unsafe { nil })
-	pack(line, c, false, 0)
-	return c
-}
-
-fn on_setting_choice(c voidptr, _ voidptr) {
-	id := vstr(C.gtk_combo_box_get_active_id(c))
-	if id != '' {
-		set_setting(get_str(c, c'key'), id)
-		settings_changed()
-	}
-}
-
-fn text_row(b voidptr, text string, now_text string, key string) voidptr {
-	l := label(text)
-	add_class(l, 'sub')
-	pack(b, l, false, 0)
-	e := C.gtk_entry_new()
-	C.gtk_entry_set_text(e, cs(now_text))
-	set_str(e, c'key', key)
-	connect(e, 'changed', on_setting_text, unsafe { nil })
-	pack(b, e, false, 0)
-	return e
-}
-
-// The gradients as chips, then the colours as swatches: one click sets the Background
-// choice and the entry under them, which save as if chosen and typed.
-fn wall_picks(b voidptr, wall voidptr, value voidptr) {
-	grads := hbox(4)
-	for i, g in gradient_stops {
-		c := flat_button(g[0])
-		add_class(c, 'wallpick', 'w${i}')
-		wall_pick(c, 'gradient', g[0], wall, value)
-		pack(grads, c, false, 0)
-	}
-	pack(b, grads, false, 0)
-	colours := hbox(6)
-	for i, w in swatches {
-		c := C.gtk_button_new()
-		add_class(c, 'swatch', 's${i}')
-		C.gtk_widget_set_tooltip_text(c, cs('${w[1]} ${w[0]}'))
-		wall_pick(c, 'colour', w[0], wall, value)
-		pack(colours, c, false, 0)
-	}
-	pack(b, colours, false, 0)
-	mark_wall_picks(b)
-}
-
-fn wall_pick(c voidptr, kind string, v string, wall voidptr, value voidptr) {
-	set_str(c, c'kind', kind)
-	set_str(c, c'value', v)
-	C.g_object_set_data(c, c'wall', wall)
-	C.g_object_set_data(c, c'entry', value)
-	connect(c, 'clicked', on_wall_pick, unsafe { nil })
-}
-
-fn on_wall_pick(c voidptr, _ voidptr) {
-	C.gtk_combo_box_set_active_id(C.g_object_get_data(c, c'wall'), cs(get_str(c, c'kind')))
-	C.gtk_entry_set_text(C.g_object_get_data(c, c'entry'), cs(get_str(c, c'value')))
-	mark_wall_picks(C.gtk_widget_get_parent(C.gtk_widget_get_parent(c)))
-}
-
-fn mark_wall_picks(b voidptr) {
-	s := app.settings
-	for row in children_of(b) {
-		for c in children_of(row) {
-			set_class(c, 'on', get_str(c, c'kind') == s.wall
-				&& get_str(c, c'value').to_lower() == s.wall_value.to_lower())
-		}
-	}
 }
 
 fn on_setting_text(e voidptr, _ voidptr) {
@@ -738,8 +493,13 @@ fn split_view() {
 		show_tab(l)
 		return
 	}
-	ids := s.tabs.filter(!it.pinned).map(it.id)
+	// Settings has no page to stand in a half.
+	ids := s.tabs.filter(!it.pinned && it.url != settings_url).map(it.id)
 	here := s.active
+	if is_settings(here) {
+		show_note("Settings can't be split")
+		return
+	}
 	i := ids.index(here)
 	mut other := if i >= 0 && i + 1 < ids.len { ids[i + 1] } else { u64(0) }
 	if other == 0 {

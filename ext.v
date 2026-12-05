@@ -1379,11 +1379,14 @@ fn ext_message(from Ctx, body string) {
 					reply(from, n, json2.null, 'No tab with that id')
 					return
 				}
-				x.url = absolute(id, url)
-				if x.view != unsafe { nil } {
-					page_open(x.view, x.url)
-				} else if t in shown_ids() {
-					show_tab(t)
+				to := absolute(id, url)
+				if may_load(x.url, to) {
+					x.url = to
+					if x.view != unsafe { nil } {
+						page_open(x.view, x.url)
+					} else if t in shown_ids() {
+						show_tab(t)
+					}
 				}
 			} else if active {
 				show_tab(t)

@@ -122,6 +122,7 @@ fn C.cairo_move_to(cr voidptr, x f64, y f64)
 fn C.cairo_line_to(cr voidptr, x f64, y f64)
 fn C.cairo_arc(cr voidptr, x f64, y f64, r f64, from f64, to f64)
 fn C.cairo_arc_negative(cr voidptr, x f64, y f64, r f64, from f64, to f64)
+fn C.cairo_curve_to(cr voidptr, x1 f64, y1 f64, x2 f64, y2 f64, x3 f64, y3 f64)
 fn C.cairo_close_path(cr voidptr)
 fn C.cairo_stroke(cr voidptr)
 fn C.cairo_clip(cr voidptr)
@@ -146,6 +147,9 @@ fn C.gtk_window_set_keep_above(w voidptr, on int)
 fn C.gtk_window_get_focus(w voidptr) voidptr
 fn C.gtk_window_is_active(w voidptr) int
 fn C.gtk_widget_get_window(w voidptr) voidptr
+fn C.gdk_window_get_display(w voidptr) voidptr
+fn C.gdk_cursor_new_from_name(display voidptr, name &char) voidptr
+fn C.gdk_window_set_cursor(w voidptr, cursor voidptr)
 fn C.gtk_widget_show(w voidptr)
 fn C.gtk_widget_set_visual(w voidptr, visual voidptr)
 fn C.gtk_widget_set_app_paintable(w voidptr, on int)
@@ -203,6 +207,7 @@ fn C.gtk_label_set_xalign(l voidptr, x f32)
 fn C.gtk_label_set_ellipsize(l voidptr, mode int)
 fn C.gtk_label_set_width_chars(l voidptr, n int)
 fn C.gtk_label_set_max_width_chars(l voidptr, n int)
+fn C.gtk_label_set_line_wrap_mode(l voidptr, mode int)
 fn C.gtk_label_set_line_wrap(l voidptr, on int)
 fn C.gtk_image_new_from_pixbuf(p voidptr) voidptr
 fn C.gtk_entry_new() voidptr
