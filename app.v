@@ -2,6 +2,7 @@
 module main
 
 import json2
+import math
 
 const style_css = $embed_file('shared/style.css').to_string()
 const light_css = $embed_file('shared/light.css').to_string()
@@ -21,6 +22,8 @@ mut:
 	used       u64
 	group      int    // its Group's id, 0 for none
 	original   string // the address before Translate Page, for Show Original
+	read       f32    // how far down its page you are, nought to one
+	loads      u32    // page loads finished (the self-test waits on it)
 }
 
 fn (t &Tab) name() string {
@@ -174,6 +177,8 @@ mut:
 	store_bar       voidptr // over an extension's store page, its Add to Jñānadvāra
 	store_key       string  // what the store bar shows now
 	test            &SelfTest = unsafe { nil } // SEARCH_TEST's script, while it runs
+	read_fill       voidptr // the tab in front's fill, a style provider of its own
+	reading_css     string
 }
 
 fn tab(id u64) ?&Tab {
@@ -1295,6 +1300,7 @@ fn render() {
 	}
 	app.name_entry = unsafe { nil }
 	store_bar_update()
+	reading_paint()
 	mut s := cur()
 	mut lines := []Line{}
 	for id in order() {
@@ -1394,12 +1400,39 @@ fn render() {
 	}
 }
 
+// How far down its page the tab in front is (Search's ReadingFill): a faint ink from the
+// left of its row and chip, under the text, clipped to their corners. One provider of its
+// own, so a scroll restyles only that.
+fn reading_paint() {
+	t := tab(active_id()) or { &Tab{} }
+	r := if app.settings.shows_reading { math.clamp(t.read, 0, 1) } else { f32(0) }
+	ink := if is_dark() { '237, 237, 237' } else { '23, 23, 23' }
+	css := if r <= 0 {
+		''
+	} else {
+		'.rows row.row.reading, button.chip.reading { background-image: linear-gradient(to right, rgba(${ink}, 0.055) ${r * 100:.0f}%, transparent ${r * 100:.0f}%); }'
+	}
+	if css == app.reading_css && app.read_fill != unsafe { nil } {
+		return
+	}
+	if app.read_fill == unsafe { nil } {
+		app.read_fill = C.gtk_css_provider_new()
+		C.gtk_style_context_add_provider_for_screen(C.gdk_screen_get_default(), app.read_fill,
+			C.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+	}
+	app.reading_css = css
+	C.gtk_css_provider_load_from_data(app.read_fill, cs(css), css.len, unsafe { nil })
+}
+
 // A row: picked up through the event box in it, since a row has no window of its own.
 fn tab_row(l Line, colour int) voidptr {
 	row := C.gtk_list_box_row_new()
 	add_class(row, 'row')
 	if l.live {
 		add_class(row, 'live')
+	}
+	if l.id == active_id() {
+		add_class(row, 'reading')
 	}
 	if l.private {
 		add_class(row, 'private')
@@ -1431,6 +1464,9 @@ fn tab_chip(l Line, colour int) voidptr {
 	add_class(b, 'chip')
 	if l.live {
 		add_class(b, 'live')
+	}
+	if l.id == active_id() {
+		add_class(b, 'reading')
 	}
 	if l.group != 0 {
 		add_class(b, 'g${colour}')

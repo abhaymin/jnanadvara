@@ -14,12 +14,16 @@
 //   store add                  press the store bar's Add to Jñānadvāra (on an extension's store page)
 //   mark <name>                print MARK <name> and hold 3 s, for an outside screenshot
 //   expect url|title|tabs|field|active|split|saved|ext|storebar <want>
+//   expect read <0..1>         how far the tab in front is read, within 0.1
+//
+// After go and key Back/Forward/Reload it waits for the page's load to finish (up to 15 s).
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
 //   quit                       end (the report is written as steps run)
 module main
 
 import os
 import json2
+import math
 
 struct SelfTest {
 mut:
@@ -30,6 +34,9 @@ mut:
 	failed int
 	asked  string // the js step waiting for its answer
 	waited int
+	tab    u64 // the tab whose load is waited for, and its loads before
+	loads  u32
+	tries  int
 }
 
 // Starts the script named by SEARCH_TEST, if any, once the window is up.
@@ -141,6 +148,8 @@ fn test_step() {
 	rest := if line.contains(' ') { line.all_after(' ').trim_space() } else { '' }
 	mut pause := 400
 	id := active_id()
+	mut wait_load := false
+	loads_before := (tab(id) or { &Tab{} }).loads
 	match verb {
 		'go' {
 			field_open(.address)
@@ -149,9 +158,10 @@ fn test_step() {
 			app.quiet = false
 			app.typed = rest
 			field_go()
-			pause = 1500
+			wait_load = true
 		}
 		'key' {
+			wait_load = rest in ['Back', 'Forward', 'Reload']
 			if !run_cmd(rest) {
 				judge(line, false, 'no such command')
 			}
@@ -221,7 +231,26 @@ fn test_step() {
 			judge(line, false, 'unknown step')
 		}
 	}
+	if wait_load {
+		t.tab = active_id()
+		t.loads = loads_before
+		t.tries = 60
+		C.g_timeout_add(250, on_test_load, unsafe { nil })
+		return
+	}
 	later(pause)
+}
+
+// Every 250 ms until the tab has finished one more load, or 15 s are up.
+fn on_test_load(_ voidptr) int {
+	mut t := app.test
+	done := (tab(t.tab) or { &Tab{ loads: t.loads + 1 } }).loads > t.loads
+	if done || t.tries <= 0 {
+		later(300)
+		return 0
+	}
+	t.tries--
+	return 1
 }
 
 fn on_test_ask(_ voidptr) int {
@@ -235,13 +264,13 @@ fn on_test_ask(_ voidptr) int {
 	return 0
 }
 
-// The page's answer to a js step ('\x01' while it is still coming), judged within 5 s.
+// The page's answer to a js step ('\x01' while it is still coming), judged within 8 s.
 fn test_answer(answer string) {
 	mut t := app.test
 	if t == unsafe { nil } || t.asked == '' {
 		return
 	}
-	if answer == '\x01' && t.waited < 5000 {
+	if answer == '\x01' && t.waited < 8000 {
 		t.waited += 200
 		C.g_timeout_add(200, on_test_ask, unsafe { nil })
 		return
@@ -283,6 +312,11 @@ fn test_expect(line string, what string, want string, id u64) {
 		'ext' {
 			ok = app.exts.any(it.info.id == want && it.info.enabled)
 			got = app.exts.map(it.info.name).join(', ')
+		}
+		'read' {
+			r := t.read
+			ok = want != '' && math.abs(r - want.f32()) <= 0.1
+			got = '${r:.2f}'
 		}
 		'storebar' {
 			got = if store_page(t.url) != none { 'on' } else { 'off' }

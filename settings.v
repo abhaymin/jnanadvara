@@ -115,6 +115,7 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'tabs', 'Window', 'Hide the column until the pointer reaches the edge', 'The page takes the whole window', 'side_hides', false}
 	out << SettingEntry{'tabs', 'Tabs', 'Hide the New tab row', 'Open a new tab with the keyboard or the plus instead', 'hide_new_tab_row', false}
 	out << SettingEntry{'tabs', 'Tabs', 'Site tiles on a new tab', 'The sites in the Home folder of your bookmarks', 'tiles', false}
+	out << SettingEntry{'tabs', 'Tabs', "Show how far you've read", 'The tab in front fills as you scroll down its page', 'shows_reading', false}
 	out << SettingEntry{'tabs', 'Tabs', 'Split View', 'Two pages side by side (Ctrl+Alt+N)', 'split_view', false}
 
 	out << SettingEntry{'browsing', 'Memory', 'Put tabs to sleep after', 'A sleeping tab frees its memory and wakes when you open it', 'sleep_minutes', false}
@@ -358,6 +359,7 @@ fn setting_on(key string) bool {
 		'hide_new_tab_row' { s.hide_new_tab_row }
 		'tiles' { s.tiles }
 		'split_view' { s.split_view }
+		'shows_reading' { s.shows_reading }
 		'keep_awake' { s.keep_awake }
 		'shield' { s.shield }
 		else { false }

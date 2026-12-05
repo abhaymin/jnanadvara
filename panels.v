@@ -385,6 +385,7 @@ fn set_setting(key string, v string) {
 		'wall_value' { app.settings.wall_value = v }
 		'layout' { app.settings.layout = v }
 		'split_view' { app.settings.split_view = on }
+		'shows_reading' { app.settings.shows_reading = on }
 		'keep_awake' { app.settings.keep_awake = on }
 		'sleep_minutes' { app.settings.sleep_minutes = if v.is_int() { v.u32() } else { 30 } }
 		'shield' { app.settings.shield = on }

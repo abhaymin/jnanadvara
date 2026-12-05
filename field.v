@@ -2,6 +2,8 @@
 // the page, suggestions under it, and the site's switches when it shows a page.
 module main
 
+import math
+
 fn field_wire() {
 	connect(app.entry, 'changed', on_field_changed, unsafe { nil })
 	connect(app.entry, 'activate', on_field_activate, unsafe { nil })
@@ -41,6 +43,7 @@ fn field_open(mode Mode) {
 	app.quiet = false
 	app.typed = text
 	close_panel()
+	place_field()
 	reveal(app.field)
 	if mode == .address && !blank {
 		site_switches()
@@ -50,6 +53,27 @@ fn field_open(mode Mode) {
 	refresh('', mode == .address)
 	C.gtk_widget_grab_focus(app.entry)
 	C.gtk_editable_select_region(app.entry, 0, -1)
+}
+
+// Over the page, centred; in Split View over the half that has the keyboard, not across both.
+fn place_field() {
+	s := cur()
+	mut before, mut after := 0, 0
+	mut width := 560
+	if s.split_l != 0 && app.split_paned != unsafe { nil } {
+		whole := C.gtk_widget_get_allocated_width(app.stack)
+		left := C.gtk_paned_get_position(app.split_paned)
+		half := if s.right { whole - left } else { left }
+		if s.right {
+			before = left
+		} else {
+			after = whole - left
+		}
+		width = math.max(200, math.min(560, half - 32))
+	}
+	C.gtk_widget_set_margin_start(app.field, before)
+	C.gtk_widget_set_margin_end(app.field, after)
+	C.gtk_widget_set_size_request(app.field, width, -1)
 }
 
 fn field_close() {

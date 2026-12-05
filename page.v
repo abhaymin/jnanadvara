@@ -11,6 +11,10 @@ const reader_js = $embed_file('shared/reader.js').to_string()
 const veil_js = $embed_file('shared/veil.js').to_string()
 const forms_js = $embed_file('shared/forms.js').to_string()
 const page_js = $embed_file('shared/page.js').to_string()
+// How far down the page you are, nought to one, in hundredths, at most ten times a second and
+// only when it changes (shared/bridge.js's reporter; Jñānadvāra doesn't load bridge.js). The
+// first scroll after a quiet spell is told at once: a page's timers run late in a covered window.
+const reading_js = "(function(){ if (window.__searchRead) return; window.__searchRead = true; var read = -1, due = false, last = 0; function reading(){ due = false; last = Date.now(); var el = document.scrollingElement || document.documentElement; var max = el.scrollHeight - window.innerHeight; var r = max > 0 ? Math.round(Math.min(1, Math.max(0, window.scrollY / max)) * 100) / 100 : 0; if (r !== read) { read = r; var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.searchRead; if (h) h.postMessage(String(r)); } } window.addEventListener('scroll', function(){ var wait = 100 - (Date.now() - last); if (wait <= 0) reading(); else if (!due) { due = true; setTimeout(reading, wait); } }, { passive: true }); if (document.readyState === 'complete') reading(); else window.addEventListener('load', reading); })();"
 
 // What a script's answer is wanted for (packed beside the tab id in the callback's data).
 const then_nothing = u64(0)
@@ -100,6 +104,8 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchForms')
 	connect(ucm, 'script-message-received::searchPeek', on_peek, ptr(id))
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchPeek')
+	connect(ucm, 'script-message-received::searchRead', on_read, ptr(id))
+	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchRead')
 	ext_wire_tab(ucm, id, private)
 
 	connect(v, 'notify::title', on_title, ptr(id))
@@ -144,6 +150,12 @@ fn on_uri(v voidptr, _ voidptr, data voidptr) {
 fn on_favicon(v voidptr, _ voidptr, data voidptr) {
 	set_icon(num(data), pixbuf_of(C.webkit_web_view_get_favicon(v)))
 	render()
+}
+
+fn on_read(_ voidptr, result voidptr, data voidptr) {
+	mut t := tab(num(data)) or { return }
+	t.read = said(result).f32()
+	reading_paint()
 }
 
 fn on_view_close(_ voidptr, data voidptr) {
@@ -221,13 +233,19 @@ fn on_decide_policy(_ voidptr, d voidptr, kind int, data voidptr) int {
 fn on_load_changed(v voidptr, event int, data voidptr) {
 	id := num(data)
 	h := host(vstr(C.webkit_web_view_get_uri(v)))
+	if event == C.WEBKIT_LOAD_STARTED {
+		mut t := tab(id) or { return }
+		t.read = 0
+		reading_paint()
+	}
 	if event == C.WEBKIT_LOAD_STARTED || event == C.WEBKIT_LOAD_COMMITTED {
 		tune(v, h)
 		if event == C.WEBKIT_LOAD_COMMITTED {
 			moved_on(id)
 		}
 	} else if event == C.WEBKIT_LOAD_FINISHED {
-		t := tab(id) or { return }
+		mut t := tab(id) or { return }
+		t.loads++
 		if !t.private {
 			remember(mut app.history, t.url, t.title, now())
 			save_soon()
@@ -277,6 +295,7 @@ fn add_scripts(ucm voidptr) {
 	C.webkit_user_content_manager_remove_all_scripts(ucm)
 	add_script(ucm, page_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, veil_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
+	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, forms_js, C.WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES)
 }
 

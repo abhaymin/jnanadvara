@@ -72,6 +72,7 @@ mut:
 	wall_strength    f32 = 1.0
 	tiles            bool
 	page_card        bool = true
+	shows_reading    bool = true // the tab in front fills as you scroll down its page
 }
 
 // A word typed before the words, and the site address they go to (%s where they go).
