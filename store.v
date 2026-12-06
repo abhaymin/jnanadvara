@@ -73,6 +73,12 @@ mut:
 	tiles            bool
 	page_card        bool = true
 	shows_reading    bool = true // the tab in front fills as you scroll down its page
+	// Who keeps passwords: 'browser', 'app' (a password manager's app, through its adapter) or
+	// 'extension' (its extension; the browser stays out of the way).
+	passwords string = 'browser'
+	// The app, for 'app': one of keeper_apps by name, or the full path of your own adapter.
+	// Set only from Settings: it is a command the browser runs.
+	password_app string = 'rbw'
 }
 
 // A word typed before the words, and the site address they go to (%s where they go).

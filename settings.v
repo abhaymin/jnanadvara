@@ -126,7 +126,28 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'privacy', 'Blocking', 'Block ads and trackers', 'Paused on: ${paused_on}. Pause it for a site under its address (Ctrl+L)', 'shield', false}
 	out << SettingEntry{'privacy', 'Data', 'Cookies and site data', 'Clearing signs you out of sites', 'clear_data', false}
 
-	out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'passwords', false}
+	out << SettingEntry{'passwords', '', 'Who keeps your passwords', 'Choose a password manager to have it save and fill sign-ins instead', 'passwords', true}
+	match s.passwords {
+		'extension' {
+			out << SettingEntry{'passwords', '', "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. Jñānadvāra won't offer to save or fill on its own. Pages already open pick this up when reloaded", 'pw_store', false}
+		}
+		'app' {
+			own := !keeper_apps.any(it[0] == s.password_app)
+			what := match s.password_app {
+				'rbw' { 'Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window' }
+				'pass' { "The standard Unix password manager, in browserpass's layout: site/user" }
+				else { "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes" }
+			}
+			out << SettingEntry{'passwords', '', 'Which app', what, 'password_app', true}
+			if own {
+				out << SettingEntry{'passwords', '', 'Your adapter', 'Its full path. Only this box can set it', 'pw_path', true}
+			}
+			out << SettingEntry{'passwords', '', 'Check the connection', 'Asks the app whether it is set up and unlocked', 'pw_check', false}
+		}
+		else {
+			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
+		}
+	}
 	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', 'Choose an extension there, then Add to Jñānadvāra at the top of its page', 'open_store', false}
 	out << SettingEntry{'extensions', 'Get extensions', 'Add by link', "Paste an extension's store link or its 32-letter id", 'ext_add', true}
 	out << SettingEntry{'extensions', 'Get extensions', 'Load from a folder', 'An unpacked extension you are making or were given', 'ext_load', true}
@@ -450,6 +471,25 @@ fn setting_control(key string) voidptr {
 			act_button('Clear', on_clear_data)
 		}
 		'passwords' {
+			picks(key, [['browser', 'This browser'], ['app', 'A password manager app'],
+				['extension', 'A password manager extension']], keeper())
+		}
+		'password_app' {
+			own := if keeper_apps.any(it[0] == s.password_app) { s.password_app } else { 'own' }
+			mut apps := keeper_apps.clone()
+			apps << ['own', 'Your own adapter']
+			picks(key, apps, own)
+		}
+		'pw_path' {
+			ext_entry_line('/full/path/to/your-adapter', 'Use', on_pw_path)
+		}
+		'pw_check' {
+			act_button('Check', on_pw_check)
+		}
+		'pw_store' {
+			act_button('Open the store', on_pw_store)
+		}
+		'pw_show' {
 			act_button('Show', on_show_passwords)
 		}
 		'open_store' {
@@ -484,6 +524,28 @@ fn act_button(text string, handler voidptr) voidptr {
 
 fn on_show_passwords(_ voidptr, _ voidptr) {
 	open_panel('passwords')
+}
+
+fn on_pw_check(_ voidptr, _ voidptr) {
+	check_keeper()
+}
+
+fn on_pw_store(_ voidptr, _ voidptr) {
+	show_tab(new_tab('https://chromewebstore.google.com/search/password%20manager', false,
+		active_id()))
+}
+
+// Your own adapter: a program the browser runs, so only this box sets it, and only to a file.
+fn on_pw_path(_ voidptr, e voidptr) {
+	typed := entry_text(e).trim_space()
+	if os.is_abs_path(typed) && os.is_file(typed) {
+		app.settings.password_app = typed
+		settings_changed()
+		settings_soon()
+		show_note('Your adapter is set')
+	} else {
+		show_note("That isn't the full path of a file")
+	}
 }
 
 fn setting_entry(key string, text string, hint string) voidptr {

@@ -139,7 +139,8 @@ mut:
 	note_serial     uint
 	offering        bool
 	vault_pending   Pending
-	save_offer      Pending
+	offer_do        fn () = unsafe { nil } // what the offer's button does
+	vault_items     map[string][]Item // what a password manager's app listed for each tab's site
 	clip_pass       string
 	blur_region     []i64
 	next_group      int
@@ -163,6 +164,7 @@ mut:
 	ext_context     voidptr // extensions' own pages' WebKitWebContext
 	ext_areas       map[string]&Area
 	ext_ports       map[string]Port
+	ext_natives     map[string]&Native // ports whose other end is a native messaging host
 	ext_busy        []string // store ids being fetched
 	ext_done        chan Fetched
 	popup           &Popup = unsafe { nil }
@@ -1934,7 +1936,7 @@ fn on_note_done(serial voidptr) int {
 fn hide_offer() {
 	C.gtk_widget_hide(app.offer)
 	app.offering = false
-	app.save_offer = Pending{}
+	app.offer_do = unsafe { nil }
 }
 
 fn on_offer_no(_ voidptr, _ voidptr) {
@@ -1942,11 +1944,10 @@ fn on_offer_no(_ voidptr, _ voidptr) {
 }
 
 fn on_offer_yes(_ voidptr, _ voidptr) {
-	p := app.save_offer
+	act := app.offer_do
 	hide_offer()
-	if p.tab != 0 {
-		ok := keep_password(p.host, p.user, p.pass)
-		show_note(if ok { 'Saved to your keyring' } else { "The keyring didn't take it" })
+	if act != unsafe { nil } {
+		act()
 	}
 }
 

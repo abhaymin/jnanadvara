@@ -213,6 +213,22 @@ fn test_step() {
 		'settings' {
 			open_settings()
 		}
+		// What the sign-in script would say from its own world (a test can't make the real click it needs).
+		'vault' {
+			vault_message(id, rest)
+		}
+		// As a click on an extension's button: its popup opens.
+		'popup' {
+			ext_click(rest.trim_space())
+		}
+		// Presses the offer's button (Save, Update, Unlock).
+		'accept' {
+			if app.offering && app.offer_do != unsafe { nil } {
+				on_offer_yes(unsafe { nil }, unsafe { nil })
+			} else {
+				judge(line, false, 'no offer to accept')
+			}
+		}
 		'section' {
 			show_section(rest)
 		}
@@ -464,6 +480,10 @@ fn test_expect(line string, what string, want string, id u64) {
 				}
 			}
 			ok, got = i >= 0 && j >= 0 && i < j, '${i} ${j}'
+		}
+		'offer' {
+			got = if visible(app.offer) { vstr(C.gtk_label_get_text(app.offer_label)) } else { '' }
+			ok = got.contains(want)
 		}
 		'saved' {
 			save_now()

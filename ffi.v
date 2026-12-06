@@ -73,6 +73,9 @@ fn C.g_list_free(l &C.GList)
 fn C.g_timeout_add(ms u32, f voidptr, data voidptr) u32
 fn C.g_timeout_add_seconds(s u32, f voidptr, data voidptr) u32
 fn C.g_idle_add(f voidptr, data voidptr) u32
+fn C.read(fd int, buf voidptr, n usize) isize
+fn C.close(fd int) int
+fn C.gtk_label_get_text(l voidptr) &char
 fn C.g_bytes_new(data voidptr, len uint) voidptr
 fn C.g_bytes_unref(b voidptr)
 fn C.g_error_free(e voidptr)
@@ -304,6 +307,9 @@ fn C.webkit_user_content_manager_register_script_message_handler_in_world(m void
 fn C.webkit_web_context_register_uri_scheme(c voidptr, scheme &char, callback voidptr, data voidptr, destroy voidptr)
 fn C.webkit_web_context_get_security_manager(c voidptr) voidptr
 fn C.webkit_security_manager_register_uri_scheme_as_secure(m voidptr, scheme &char)
+fn C.webkit_security_manager_register_uri_scheme_as_cors_enabled(m voidptr, scheme &char)
+fn C.webkit_settings_set_user_agent(s voidptr, ua &char)
+fn C.webkit_web_view_set_cors_allowlist(v voidptr, list &&char)
 fn C.webkit_uri_scheme_request_get_uri(r voidptr) &char
 fn C.webkit_uri_scheme_request_get_web_view(r voidptr) voidptr
 fn C.webkit_uri_scheme_request_finish_with_response(r voidptr, response voidptr)

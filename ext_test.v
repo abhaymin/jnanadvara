@@ -1,6 +1,7 @@
 module main
 
 import os
+import json2
 
 // search-rs/src/ext.rs checks the same cases.
 fn test_ids_links_and_patterns_read_as_chrome_reads_them() {
@@ -63,4 +64,34 @@ fn test_store_pages_are_recognised_and_nothing_else() {
 	assert store_page('https://chromewebstore.google.com/') == none
 	assert store_page('https://evil.example/detail/${id}') == none
 	assert store_page('https://chromewebstore.google.com.evil.example/detail/x/${id}') == none
+}
+
+fn test_native_hosts_follow_chromes_rules() {
+	dir := os.join_path(os.temp_dir(), 'search-nm-${os.getpid()}')
+	os.mkdir_all(dir) or { panic(err) }
+	ext := 'oboonakemofpalcgghocfoadofidjkkk'
+	os.write_file(os.join_path(dir, 'org.keepassxc.keepassxc_browser.json'), '{"name":"org.keepassxc.keepassxc_browser","type":"stdio","path":"/usr/bin/keepassxc-proxy","allowed_origins":["chrome-extension://${ext}/"]}') or {
+		panic(err)
+	}
+	os.write_file(os.join_path(dir, 'rel.host.json'), '{"name":"rel.host","type":"stdio","path":"proxy","allowed_origins":["chrome-extension://${ext}/"]}') or {
+		panic(err)
+	}
+	dirs := [dir]
+	assert native_host('org.keepassxc.keepassxc_browser', ext, dirs) or { '' } == '/usr/bin/keepassxc-proxy'
+	assert (native_host('org.keepassxc.keepassxc_browser', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', dirs) or {
+		err.msg()
+	}).contains('forbidden')
+	assert (native_host('../../etc/passwd', ext, dirs) or { err.msg() }).contains('Invalid')
+	assert (native_host('Org.Upper', ext, dirs) or { err.msg() }).contains('Invalid')
+	assert (native_host('rel.host', ext, dirs) or { err.msg() }).contains('not found')
+	assert (native_host('com.missing', ext, dirs) or { err.msg() }).contains('not found')
+	os.rmdir_all(dir) or {}
+}
+
+fn test_granted_hosts_become_cors_patterns() {
+	m := json2.decode[json2.Any]('{"host_permissions":["<all_urls>","https://*.example.com/*"],"permissions":["storage","*://api.test/*","file:///*"]}') or {
+		panic(err)
+	}
+	assert cors_allowlist(m) == ['http://*/*', 'https://*/*', 'https://*.example.com/*', 'http://api.test/*',
+		'https://api.test/*']
 }

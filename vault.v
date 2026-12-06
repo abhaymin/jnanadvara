@@ -4,6 +4,8 @@
 module main
 
 import json2
+import os
+import time
 
 fn keep_password(h string, user string, pass string) bool {
 	ok := C.search_keep(cs(h), cs(user), cs('Jñānadvāra: ${user} on ${h}'), cs(pass)) != 0
@@ -38,14 +40,249 @@ struct FormSaid {
 	pass string
 }
 
+// ---- who keeps the passwords (SPEC.md › Password managers) ----
+
+// 'browser' (the keyring), 'app' (a password manager's app, through its adapter) or
+// 'extension' (a password manager's extension: the browser offers and fills nothing).
+fn keeper() string {
+	k := app.settings.passwords
+	return if k in ['app', 'extension'] { k } else { 'browser' }
+}
+
+// The adapters that come with the browser: name, what Settings calls it.
+const keeper_apps = [['rbw', 'Bitwarden'], ['pass', 'pass']]
+const keeper_rbw = $embed_file('shared/keepers/rbw.sh').to_string()
+const keeper_pass = $embed_file('shared/keepers/pass.sh').to_string()
+
+// What Settings and the offers call the chosen app.
+fn app_name() string {
+	for a in keeper_apps {
+		if a[0] == app.settings.password_app {
+			return a[1]
+		}
+	}
+	n := os.file_name(app.settings.password_app).all_before_last('.')
+	return if n == '' { 'your password manager' } else { n }
+}
+
+// The adapter to run: ours, written out where the browser keeps its files (and put back if
+// anything changed it), or the full path of your own.
+fn adapter() ?string {
+	src := match app.settings.password_app {
+		'rbw' { keeper_rbw }
+		'pass' { keeper_pass }
+		else { '' }
+	}
+	if src != '' {
+		p := os.join_path(home(), 'keepers', '${app.settings.password_app}.sh')
+		if (os.read_file(p) or { '' }) != src {
+			os.mkdir_all(os.dir(p)) or { return none }
+			os.write_file(p, src) or { return none }
+		}
+		os.chmod(p, 0o700) or { return none }
+		return p
+	}
+	own := app.settings.password_app
+	return if os.is_abs_path(own) { own } else { none }
+}
+
+// One sign-in as an app lists it: never its password.
+struct Item {
+	id   string
+	user string
+	uris []string
+}
+
+// Runs an adapter: arguments as they are (never through a shell), a secret only on stdin.
+// The answer, or why not: 'locked', 'missing', or the last line it said on stderr.
+fn run_adapter(cmd string, args []string, input string, wait_s int) (string, string) {
+	if !os.is_file(cmd) {
+		return '', 'missing'
+	}
+	mut p := os.new_process(cmd)
+	p.set_args(args)
+	p.set_redirect_stdio()
+	p.run()
+	if input != '' {
+		p.stdin_write(input + '\n')
+	}
+	C.close(p.stdio_fd[0])
+	out := spawn read_all(p.stdio_fd[1])
+	err := spawn read_all(p.stdio_fd[2])
+	end := time.now().add_seconds(wait_s)
+	for p.is_alive() {
+		if time.now() > end {
+			p.signal_kill()
+			p.wait()
+			return '', 'it took too long to answer'
+		}
+		time.sleep(15 * time.millisecond)
+	}
+	p.wait()
+	o, e := out.wait(), err.wait()
+	return match p.code {
+		0 { o, '' }
+		3 { '', 'locked' }
+		4 { '', 'missing' }
+		else { '', if e.trim_space() == '' { 'it failed' } else { e.trim_space().split_into_lines().last() } }
+	}
+}
+
+fn read_all(fd int) string {
+	mut all := []u8{}
+	mut buf := []u8{len: 4096}
+	for {
+		n := C.read(fd, buf.data, usize(buf.len))
+		if n <= 0 {
+			break
+		}
+		all << buf[..n]
+	}
+	return all.bytestr()
+}
+
+// Whether a sign-in saved for `uri` belongs on a page at `h`: the same host, or one of them
+// under the other (a sign-in kept for example.com on login.example.com, and the other way).
+// ponytail: no public-suffix list, as in Antarjāla's vault.rs.
+fn same_site(h string, uri string) bool {
+	a := h.trim_string_left('www.')
+	b := host(uri).trim_string_left('www.')
+	if a == '' || b == '' {
+		return false
+	}
+	return a == b || (b.contains('.') && a.ends_with('.' + b)) || (a.contains('.') && b.ends_with('.' + a))
+}
+
+// An adapter call off the window's thread; `then` hears the answer on it.
+@[heap]
+struct Job {
+	args  []string
+	input string
+	wait  int
+	then  fn (out string, fail string) = unsafe { nil }
+mut:
+	out  string
+	fail string
+}
+
+fn app_do(args []string, input string, wait int, then fn (out string, fail string)) {
+	cmd := adapter() or {
+		then('', 'missing')
+		return
+	}
+	j := &Job{
+		args:  args
+		input: input
+		wait:  wait
+		then:  then
+	}
+	spawn job_run(cmd, j)
+}
+
+fn job_run(cmd string, j &Job) {
+	mut m := unsafe { j }
+	m.out, m.fail = run_adapter(cmd, j.args, j.input, j.wait)
+	C.g_idle_add(on_job_done, voidptr(j))
+}
+
+fn on_job_done(data voidptr) int {
+	j := unsafe { &Job(data) }
+	j.then(j.out, j.fail)
+	return 0
+}
+
+// An app's sign-ins for a page; only the ones whose addresses belong to its host are kept.
+fn app_list(url string, then fn (items []Item, fail string)) {
+	h := host(url)
+	app_do(['list', url], '', 20, fn [h, then] (out string, fail string) {
+		if fail != '' {
+			then([]Item{}, fail)
+			return
+		}
+		all := json2.decode[json2.Any](out) or {
+			then([]Item{}, "its list didn't read")
+			return
+		}
+		mut items := []Item{}
+		for a in jarr(all) {
+			item := Item{jstr(jat(a, 'id')), jstr(jat(a, 'user')), jstrings(jat(a, 'uris'))}
+			if item.uris.any(same_site(h, it)) {
+				items << item
+			}
+		}
+		then(items, '')
+	})
+}
+
+fn say_fail(fail string) {
+	name := app_name()
+	show_note(match fail {
+		'locked' { '${name} is locked' }
+		'missing' { "${name} isn't set up on this computer (Settings › Passwords)" }
+		else { '${name}: ${fail}' }
+	})
+}
+
+// Settings › Passwords › Check: whether the app answers, and is unlocked.
+fn check_keeper() {
+	app_do(['list', 'https://example.com/'], '', 20, fn (_ string, fail string) {
+		name := app_name()
+		match fail {
+			'' {
+				show_note('${name} is connected and unlocked')
+			}
+			'locked' {
+				show_offer('${name} is connected but locked', 'Unlock')
+				app.offer_do = fn () {
+					app_do(['unlock'], '', 300, fn (_ string, fail string) {
+						if fail == '' {
+							check_keeper()
+						} else {
+							say_fail(fail)
+						}
+					})
+				}
+			}
+			else {
+				say_fail(fail)
+			}
+		}
+	})
+}
+
+// A script for the sign-in script's own world.
+fn forms_js(id u64, js string) {
+	t := tab(id) or { return }
+	if t.view != unsafe { nil } {
+		C.webkit_web_view_evaluate_javascript(t.view, cs(js), -1, voidptr(cs(forms_world)),
+			unsafe { nil }, unsafe { nil }, unsafe { nil }, unsafe { nil })
+	}
+}
+
+// The menu under a sign-in field: the accounts, or a way to unlock the app.
+fn show_accounts(id u64, users []string, locked string) {
+	l := if locked == '' { 'null' } else { json2.encode(locked) }
+	forms_js(id, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l})')
+}
+
+fn fill_form(id u64, user string, pass string) {
+	forms_js(id, 'window.__searchFill && window.__searchFill(${json2.encode(user)}, ${json2.encode(pass)})')
+}
+
 // What the page's sign-in script says.
 fn vault_message(id u64, text string) {
 	m := json2.decode[FormSaid](text) or { return }
 	t := tab(id) or { return }
 	h := host(t.url)
-	if h == '' || t.view == unsafe { nil } {
+	if h == '' || t.view == unsafe { nil }
+		|| !(t.url.starts_with('https://') || t.url.starts_with('http://')) {
 		return
 	}
+	k := keeper()
+	if k == 'extension' {
+		return
+	}
+	url := t.url
 	match m.kind {
 		'sent' {
 			if !t.private {
@@ -53,14 +290,60 @@ fn vault_message(id u64, text string) {
 			}
 		}
 		'focus' {
-			users := load_accounts().filter(it.host == h).map(it.user)
-			run_js(t.view, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)})',
-				then_nothing, 0)
+			if k == 'browser' {
+				show_accounts(id, load_accounts().filter(it.host == h).map(it.user), '')
+				return
+			}
+			app_list(url, fn [id] (items []Item, fail string) {
+				match fail {
+					'' {
+						app.vault_items[id.str()] = items
+						show_accounts(id, items.map(it.user), '')
+					}
+					'locked' {
+						show_accounts(id, []string{}, app_name())
+					}
+					else {
+						say_fail(fail)
+					}
+				}
+			})
 		}
 		'fill' {
-			pass := lookup_password(h, m.user) or { return }
-			run_js(t.view, 'window.__searchFill && window.__searchFill(${json2.encode(m.user)}, ${json2.encode(pass)})',
-				then_nothing, 0)
+			if k == 'browser' {
+				pass := lookup_password(h, m.user) or { return }
+				fill_form(id, m.user, pass)
+				return
+			}
+			items := app.vault_items[id.str()] or { return }
+			user := m.user
+			item := items.filter(it.user == user)[0] or { return }
+			// The page may have moved on since the list: only fill where the sign-in belongs.
+			if !item.uris.any(same_site(h, it)) {
+				return
+			}
+			app_do(['get', item.id], '', 20, fn [id, h, user] (out string, fail string) {
+				if fail != '' {
+					say_fail(fail)
+					return
+				}
+				t := tab(id) or { return }
+				if host(t.url) == h {
+					fill_form(id, user, out.all_before('\n').trim_right('\r'))
+				}
+			})
+		}
+		'unlock' {
+			if k == 'app' {
+				app_do(['unlock'], '', 300, fn [id] (_ string, fail string) {
+					// Unlocked in the app's own prompt: list again for the field still open.
+					if fail == '' {
+						vault_message(id, '{"kind":"focus"}')
+					} else {
+						say_fail(fail)
+					}
+				})
+			}
 		}
 		else {}
 	}
@@ -73,14 +356,60 @@ fn moved_on(id u64) {
 		return
 	}
 	app.vault_pending = Pending{}
-	if saved := lookup_password(p.host, p.user) {
-		if saved == p.pass {
-			return
-		}
-	}
 	who := if p.user == '' { 'this sign-in' } else { p.user }
-	show_offer('Save the password for ${who} on ${p.host.trim_string_left('www.')}?', 'Save')
-	app.save_offer = p
+	site := p.host.trim_string_left('www.')
+	match keeper() {
+		'browser' {
+			if saved := lookup_password(p.host, p.user) {
+				if saved == p.pass {
+					return
+				}
+			}
+			show_offer('Save the password for ${who} on ${site}?', 'Save')
+			app.offer_do = fn [p] () {
+				ok := keep_password(p.host, p.user, p.pass)
+				show_note(if ok { 'Saved to your keyring' } else { "The keyring didn't take it" })
+			}
+		}
+		'app' {
+			url := 'https://${p.host}/'
+			app_list(url, fn [p, url, who, site] (items []Item, fail string) {
+				if fail != '' {
+					return
+				}
+				same := items.filter(it.user == p.user)
+				if same.len == 0 {
+					offer_to_app(p, url, '', 'Save the password for ${who} on ${site} to ${app_name()}?')
+					return
+				}
+				// Already kept: offered only if the password changed.
+				item_id := same[0].id
+				app_do(['get', item_id], '', 20, fn [p, url, item_id, who, site] (out string, fail string) {
+					if fail == '' && out.all_before('\n').trim_right('\r') != p.pass {
+						offer_to_app(p, url, item_id, 'Update the password for ${who} on ${site} in ${app_name()}?')
+					}
+				})
+			})
+		}
+		else {}
+	}
+}
+
+fn offer_to_app(p Pending, url string, item_id string, text string) {
+	show_offer(text, if item_id == '' { 'Save' } else { 'Update' })
+	app.offer_do = fn [p, url, item_id] () {
+		mut args := ['save', url, p.user]
+		if item_id != '' {
+			args << item_id
+		}
+		app_do(args, p.pass, 60, fn (_ string, fail string) {
+			if fail == '' {
+				show_note('Saved to ${app_name()}')
+			} else {
+				say_fail(fail)
+			}
+		})
+	}
 }
 
 fn passwords_panel() {

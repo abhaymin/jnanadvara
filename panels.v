@@ -399,6 +399,20 @@ fn set_setting(key string, v string) {
 		'hide_new_tab_row' { app.settings.hide_new_tab_row = on }
 		'tiles' { app.settings.tiles = on }
 		'page_card' { app.settings.page_card = v == 'card' }
+		'passwords' {
+			app.settings.passwords = v
+			ext_rewire()
+		}
+		// Only the ones that come with the browser: your own adapter is set by its box alone.
+		'password_app' {
+			if v == 'own' {
+				if keeper_apps.any(it[0] == app.settings.password_app) {
+					app.settings.password_app = ''
+				}
+			} else if keeper_apps.any(it[0] == v) {
+				app.settings.password_app = v
+			}
+		}
 		'where' {
 			app.settings.layout = if v == 'top' { 'top' } else { 'side' }
 			if v != 'top' {

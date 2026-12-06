@@ -276,12 +276,32 @@ Storage is `extensions/<id>.local.json` and `<id>.sync.json`; `session` is kept 
 
 - Its background, popup and options pages are web views of their own on that scheme, with
   `ext.js` set up as `{token, os, kind: "background"|"popup", id, exts: [...]}`. An MV3
-  service worker runs in a page made for it at `_search/background.html`, with `importScripts`
-  done by synchronous XHR. The background view is never shown.
+  service worker runs in a page made for it at `_search_background.html` (at the root, so a
+  bundler that finds its chunks from the page address looks in the right folder), with `importScripts`
+  done by synchronous XHR, each file resolved against the worker's own script and run as a classic
+  script (so its top-level declarations are globals even under `'use strict'`). The background view is never shown.
+- Those pages look like Chrome to the extension: Chrome's user agent (some extensions take
+  WebKit's for Safari and go down Safari's paths), `Symbol.dispose` where WebKit lacks it, and
+  the hosts the manifest grants are allowed across origins, as Chrome allows an extension.
+- **Native messaging** (a password manager's desktop app: KeePassXC, Bitwarden's or 1Password's
+  app) works as in Chrome, for an extension that asks for `nativeMessaging`, from its own pages
+  only. The host's manifest is looked for in this browser's `NativeMessagingHosts` folder, then
+  where Chrome and Chromium keep theirs (`~/.config/{google-chrome,chromium}/NativeMessagingHosts`,
+  `/etc/opt/chrome/…`, `/etc/chromium/…`; the `Library` folders on macOS), so an app already set up
+  for Chrome or Chromium needs nothing more. The name must follow Chrome's rules, the manifest's
+  `name` and `type: "stdio"` must match, `path` must be absolute, and the extension's
+  `chrome-extension://<id>/` must be in `allowed_origins`. The program starts with that origin as
+  its argument; messages are 4-byte native-order lengths and JSON, at most 1 MB from the host.
+  Failures carry Chrome's `lastError` words ("not found", "forbidden", "Native host has exited.").
+  Windows' registry lookup is not done yet.
 - Web pages may load only the files listed in `web_accessible_resources`. The handler goes
   by which web view is asking, never by a header: WebKit sends no Referer to a custom
   scheme. A page's own CSP still applies to such a file: a site whose `script-src` lists
-  only nonces refuses an extension's injected script.
+  only nonces refuses an extension's injected script. On Linux the scheme is registered as
+  CORS-enabled and secure, so a page or content script may also `fetch` those files.
+- A content script sees its extension's `chrome` and `browser` as arguments, and on the global
+  object while it first runs (bundles such as webextension-polyfill check the global as they
+  load); all extensions share one script world, so the global is put back afterwards.
 
 **Content scripts.** These run in a script world of their own, named `search-extensions`, as
 Chrome's isolated worlds do (Linux: WebKitGTK's script worlds). The page can't reach their
@@ -350,10 +370,11 @@ hears messages), and incognito.
 **UI.**
 
 - Pinned extensions' buttons sit beside ⧉ (and before + across the top), with their badge.
-- A click opens the popup in a card over the page, next to the column's foot (top right when
-  tabs are across the top). Its 30 px bar shows the name and ×.
-- The card takes the size the popup reports for its body, at most 800 × 600.
-- Esc, ×, or the button again closes it.
+- A click opens the popup over the page, next to the column's foot (top right when tabs are
+  across the top), 10 px in from the card's edges. As in Chrome it has no bar of its own: the
+  page alone on a 1 px hairline with a soft shadow (0 8 28, 22% black).
+- It takes the size the popup reports for its body, at most 800 × 600.
+- Esc, the button again, or a press anywhere on the page closes it.
 - Options open in the same card at 720 × 560. So does any of the extension's own pages it
   opens with `tabs.create` or `tabs.update`: a tab has no `chrome.*` for it.
 
@@ -372,6 +393,52 @@ web-accessible script injected into YouTube, onInstalled opening its welcome tab
 Reader (an MV3 service worker, content scripts in all frames messaging it both ways,
 `scripting.executeScript`, its full popup). Return YouTube Dislike installs, and its background
 and content script run and read storage, but it shows no counts; the cause wasn't found.
+
+Password managers from the Chrome Web Store, in antarjala on Alpine (Xvfb), against local test
+servers only:
+
+- **Bitwarden**, signed in to a self-hosted Vaultwarden: log in, lock and unlock after a restart,
+  sync, the popup's autofill suggestion, and Fill; the submitted password matched the vault's.
+- **KeePassXC-Browser** with KeePassXC 2.7 and its host registered for Chromium: the extension
+  started `keepassxc-proxy`, paired with the open database ("Connect", then KeePassXC's own
+  association prompt), offered the entry in its in-page menu under the user name field, and
+  filled both fields; the submitted password matched the database's.
+- **1Password** and **Proton Pass** install, and their backgrounds start (1Password's WASM core
+  loads, and it looks for its desktop app over native messaging and is told there is none). Both
+  popups stay on their loading screen; neither could go further without an account with that
+  service. Known gaps: 1Password loads its in-page code with `import()` from a content script,
+  which WebKit doesn't run for a script world; and WebKit applies a site's Content-Security-Policy
+  to an extension's files that the page loads, which Chrome exempts.
+
+## Password managers (antarjala/src/vault.rs, jnanadvara/vault.v; `shared/forms.js`, `shared/keepers/`)
+
+Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
+- `browser` (default): the browser's own store, as under Files.
+- `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
+  server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,
+  `<site>/<user>`), or the full path of your own. `password_app` is set only from Settings, never by an
+  extension, a page or sync: it is a program the browser runs.
+- `extension`: a password manager's extension (Bitwarden, 1Password, Proton Pass, KeePassXC-Browser).
+  The browser injects no sign-in script, offers nothing and fills nothing.
+
+The sign-in script runs in the top frame only, in a script world of its own where the engine has worlds
+(Linux: `search-forms`), so the page can't post for it or call it; its handler is registered only in that
+world and the page's bridge is refused for it. It fills only on a real click (`isTrusted`), and draws
+the accounts in a closed shadow root.
+
+An adapter is a program run with arguments (never through a shell), the browser waiting at most 20 s
+(5 minutes for `unlock`):
+
+| Call | Does | Prints |
+|---|---|---|
+| `list <url>` | The sign-ins that may belong to the page | JSON `[{"id", "user", "uris": [...]}]`; never a password |
+| `get <id>` | One sign-in's password | the password, first line |
+| `save <url> <user> [id]` | Saves a new sign-in, or changes `id`'s password; the password on stdin | nothing |
+| `unlock` | Unlocks in the manager's own window (pinentry, its app); the browser never sees the master password | nothing |
+
+Exit 0 is done, 3 locked (the menu under the field offers "Unlock …"), 4 not set up, anything else an
+error whose last stderr line is shown. The browser keeps only the entries whose `uris` belong to the
+page's host (the same host, or one under the other), and checks again before filling.
 
 ## Settings is a tab
 

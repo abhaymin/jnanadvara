@@ -193,6 +193,16 @@
         post({ ext: ext, op: 'connect', port: id, name: info.name || '', from: context });
         return p;
       },
+      // A manager's desktop app, through the host it registered with Chrome (or with this browser).
+      connectNative: function (name) {
+        var id = context + '-native-' + (++n);
+        var p = makePort(ext, id, name, undefined);
+        post({ ext: ext, op: 'native.connect', port: id, name: String(name), from: context });
+        return p;
+      },
+      sendNativeMessage: function (name, msg, cb) {
+        return call(ext, 'native.send', { name: String(name), msg: msg === undefined ? null : msg }, cb);
+      },
       onMessage: event(), onConnect: event(), onInstalled: event(), onStartup: event(), onSuspend: event(),
       onUpdateAvailable: event(), onMessageExternal: event(), onConnectExternal: event(), onRestartRequired: event(),
       getPlatformInfo: function (cb) { return done(ext, { os: setup.os || 'linux', arch: 'x86-64', nacl_arch: 'x86-64' }, cb); },
@@ -294,6 +304,7 @@
     c.browserAction = action;
     c.pageAction = Object.assign({}, action, { show: stub(ext), hide: stub(ext) });
     c.scripting = {
+      ExecutionWorld: { ISOLATED: 'ISOLATED', MAIN: 'MAIN' },
       executeScript: function (d, cb) {
         d = d || {};
         var t = d.target || {};
@@ -309,6 +320,20 @@
       removeCSS: stub(ext),
       registerContentScripts: stub(ext), unregisterContentScripts: stub(ext), updateContentScripts: stub(ext),
       getRegisteredContentScripts: function (f, cb) { if (typeof f === 'function') cb = f; return done(ext, [], cb); }
+    };
+    // chrome.privacy: every setting reads as off and this extension's to control. The ones a
+    // password manager turns off (the browser's own password saving and autofill) are off here
+    // already whenever an extension keeps passwords.
+    var setting = function () {
+      return {
+        get: function (d, cb) { return done(ext, { value: false, levelOfControl: 'controllable_by_this_extension' }, typeof d === 'function' ? d : cb); },
+        set: stub(ext), clear: stub(ext), onChange: event()
+      };
+    };
+    c.privacy = {
+      services: { passwordSavingEnabled: setting(), autofillEnabled: setting(), autofillAddressEnabled: setting(), autofillCreditCardEnabled: setting() },
+      network: { networkPredictionEnabled: setting(), webRTCIPHandlingPolicy: setting() },
+      websites: { thirdPartyCookiesAllowed: setting(), hyperlinkAuditingEnabled: setting() }
     };
     c.alarms = {
       create: function (name, info) {
@@ -446,7 +471,12 @@
         if (ports[pk.port]) ports[pk.port].port.onMessage._fire(pk.msg, ports[pk.port].port);
         break;
       case 'portClosed':
-        if (ports[pk.port]) { var p = ports[pk.port].port; delete ports[pk.port]; p.onDisconnect._fire(p); }
+        if (ports[pk.port]) {
+          var p = ports[pk.port].port, r = pk.error && api && api.runtime;
+          delete ports[pk.port];
+          if (r) r.lastError = { message: pk.error };
+          try { p.onDisconnect._fire(p); } finally { if (r) r.lastError = undefined; }
+        }
         break;
       case 'event':
         if (!api) break;
@@ -483,7 +513,12 @@
     if (!s.run) return;
     var go = function () {
       var api = apiFor(s.ext);
+      // Some bundles look for chrome on the global object as they load (webextension-polyfill).
+      // ponytail: one world for every extension, so the global is this one's only while it loads.
+      var was = [window.chrome, window.browser];
+      window.chrome = window.browser = api;
       try { s.run.call(window, api, api); } catch (e) { console.error('[extension ' + s.ext + ']', e); }
+      finally { window.chrome = was[0]; window.browser = was[1]; }
     };
     var ready = function (f) { if (document.readyState !== 'loading') f(); else document.addEventListener('DOMContentLoaded', f, { once: true }); };
     if (s.run_at === 'document_start') go();
@@ -538,6 +573,10 @@
   }
 
   // ---- in an extension's own page ----
+  // Chrome has these; older WebKit does not, and compiled `using` blocks throw without them.
+  ['dispose', 'asyncDispose'].forEach(function (k) {
+    if (!Symbol[k]) Object.defineProperty(Symbol, k, { value: Symbol('Symbol.' + k) });
+  });
   var api = apiFor(setup.id);
   var target = window.chrome || {};
   for (var k in api) target[k] = api[k];
@@ -545,12 +584,25 @@
   window.browser = target;
   if (kind === 'background') {
     // A service worker's own words, in a page.
+    var sw = (((exts[setup.id] || {}).manifest || {}).background || {}).service_worker;
+    var workerUrl = sw ? new URL(String(sw).replace(/^\//, ''), location.href).href : location.href;
     window.importScripts = function () {
       [].slice.call(arguments).forEach(function (u) {
         var req = new XMLHttpRequest();
-        req.open('GET', new URL(u, location.href).href, false);
+        // As in a worker: relative to the worker's own script, not to this page.
+        req.open('GET', new URL(u, workerUrl).href, false);
         req.send();
-        (0, eval)(req.responseText + '\n//# sourceURL=' + u);
+        if (req.status && req.status !== 200 || !req.responseText) throw new DOMException('Failed to load ' + u, 'NetworkError');
+        // A classic script, as a worker runs it: its top-level declarations become globals even
+        // under 'use strict' (an indirect eval would keep them to itself). Its error is rethrown.
+        var el = document.createElement('script'), err;
+        var caught = function (e) { err = e.error || new Error(e.message); };
+        el.textContent = req.responseText + '\n//# sourceURL=' + new URL(u, workerUrl).href;
+        window.addEventListener('error', caught);
+        (document.head || document.documentElement).appendChild(el);
+        window.removeEventListener('error', caught);
+        el.remove();
+        if (err) throw err;
       });
     };
     window.registration = { scope: location.origin + '/', unregister: function () { return Promise.resolve(true); }, showNotification: function (t, o) { return api.notifications.create({ title: t, message: (o || {}).body || '' }); } };

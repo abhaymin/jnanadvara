@@ -10,6 +10,7 @@ const shield_json = $embed_file('shared/shield.json').to_string()
 const reader_js = $embed_file('shared/reader.js').to_string()
 const veil_js = $embed_file('shared/veil.js').to_string()
 const forms_js = $embed_file('shared/forms.js').to_string()
+const forms_world = 'search-forms'
 const page_js = $embed_file('shared/page.js').to_string()
 // How far down the page you are, nought to one, in hundredths, at most ten times a second and
 // only when it changes (shared/bridge.js's reporter; Jñānadvāra doesn't load bridge.js). The
@@ -100,8 +101,10 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 
 	connect(ucm, 'script-message-received::searchVeil', on_veil, ptr(id))
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchVeil')
+	// The sign-in script's handler is only in its own world: the page can't post for it.
 	connect(ucm, 'script-message-received::searchForms', on_forms, ptr(id))
-	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchForms')
+	C.webkit_user_content_manager_register_script_message_handler_in_world(ucm, c'searchForms',
+		cs(forms_world))
 	connect(ucm, 'script-message-received::searchPeek', on_peek, ptr(id))
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchPeek')
 	connect(ucm, 'script-message-received::searchRead', on_read, ptr(id))
@@ -117,6 +120,8 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	connect(v, 'decide-policy', on_decide_policy, ptr(id))
 	watch_find(v)
 	connect(v, 'draw', on_view_draw, unsafe { nil })
+	// A press on the page puts away what floats over it (an extension's popup), as in Chrome.
+	connect(v, 'button-press-event', on_view_press, unsafe { nil })
 	connect(v, 'enter-fullscreen', on_enter_fullscreen, unsafe { nil })
 	connect(v, 'leave-fullscreen', on_leave_fullscreen, unsafe { nil })
 	return v
@@ -296,7 +301,13 @@ fn add_scripts(ucm voidptr) {
 	add_script(ucm, page_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, veil_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
-	add_script(ucm, forms_js, C.WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES)
+	// The sign-in script, top frame only, in a world of its own; none when an extension keeps passwords.
+	if keeper() != 'extension' {
+		s := C.webkit_user_script_new_for_world(cs(forms_js), C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+			C.WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, cs(forms_world), unsafe { nil }, unsafe { nil })
+		C.webkit_user_content_manager_add_script(ucm, s)
+		C.webkit_user_script_unref(s)
+	}
 }
 
 fn add_script(ucm voidptr, source string, frames int) {
@@ -426,6 +437,11 @@ struct PeekSaid {
 }
 
 // Shift-click on a link, as page.js tells it.
+fn on_view_press(_ voidptr, _ voidptr, _ voidptr) int {
+	close_popup()
+	return 0
+}
+
 fn on_peek(_ voidptr, result voidptr, data voidptr) {
 	m := json2.decode[PeekSaid](said(result)) or { return }
 	scheme := m.url.all_before('://').to_lower()

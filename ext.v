@@ -38,11 +38,9 @@ const own_ops = ['tabs.send', 'tabs.query', 'tabs.get', 'tabs.create', 'tabs.upd
 
 const ext_css = '
 .extcard {
-  background-color: @ground; border: 1px solid @hairline; border-radius: 10px;
-  box-shadow: 0 16px 48px @shadow;
+  background-color: @ground; border: 1px solid @hairline; border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
 }
-.extbar { padding: 0 4px 0 10px; }
-.extbar label { color: @muted; font-size: 12px; }
 button.door.live { background-color: @wash; }
 label.badge {
   background-color: #d93025; color: #ffffff; font-size: 8.5px; font-weight: bold;
@@ -410,7 +408,9 @@ fn background_url(e &Ext) ?string {
 		return ext_base(e.info.id) + page.trim_left('/')
 	}
 	background_page(e.manifest) or { return none }
-	return ext_base(e.info.id) + '_search/background.html'
+	// At the extension's root: a bundler that finds its chunks from the page's address
+	// (webpack's automatic publicPath) then looks in the right folder.
+	return ext_base(e.info.id) + '_search_background.html'
 }
 
 // ---- the scheme ----
@@ -460,7 +460,7 @@ fn on_ext_scheme(req voidptr, pages voidptr) {
 			return
 		}
 	}
-	if path == '_search/background.html' {
+	if path == '_search_background.html' {
 		if page := background_page(e.manifest) {
 			scheme_answer(req, 200, mime(path), page.bytes())
 			return
@@ -567,8 +567,45 @@ fn register_scheme(context voidptr, pages bool) {
 	} else {
 		unsafe { nil }
 	}, unsafe { nil })
-	C.webkit_security_manager_register_uri_scheme_as_secure(C.webkit_web_context_get_security_manager(context),
-		c'search-ext')
+	sm := C.webkit_web_context_get_security_manager(context)
+	C.webkit_security_manager_register_uri_scheme_as_secure(sm, c'search-ext')
+	// A page (or a content script, which fetches as the page) may fetch an extension's
+	// web_accessible_resources, as Chrome allows; the handler refuses everything else.
+	C.webkit_security_manager_register_uri_scheme_as_cors_enabled(sm, c'search-ext')
+}
+
+// Chrome's user agent: some extensions take WebKit's for Safari and go down Safari's paths.
+fn chrome_user_agent() string {
+	return 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome_version} Safari/537.36'
+}
+
+// The hosts an extension was granted (MV3 host_permissions, MV2 URL patterns among permissions),
+// as WebKit's CORS allowlist patterns: Chrome lets an extension's own pages reach them without CORS.
+fn cors_allowlist(m json2.Any) []string {
+	mut out := []string{}
+	for key in ['host_permissions', 'permissions', 'optional_host_permissions'] {
+		for p in jstrings(jat(m, key)) {
+			mut scheme := '*'
+			mut rest := '*/*'
+			if p != '<all_urls>' {
+				if !p.contains('://') {
+					continue
+				}
+				scheme = p.all_before('://')
+				rest = p.all_after('://')
+				if scheme !in ['*', 'http', 'https'] || !rest.contains('/') {
+					continue
+				}
+			}
+			for s in if scheme == '*' { ['http', 'https'] } else { [scheme] } {
+				pat := '${s}://${rest}'
+				if pat !in out {
+					out << pat
+				}
+			}
+		}
+	}
+	return out
 }
 
 // The context extensions' own pages run in, with storage of their own.
@@ -765,6 +802,14 @@ fn ext_page(id string, kind string, url string) voidptr {
 	C.webkit_settings_set_enable_developer_extras(s, 1)
 	// SEARCH_CONSOLE: an extension page's console, written out, for whoever is working on Search.
 	C.webkit_settings_set_enable_write_console_messages_to_stdout(s, gb(os.getenv('SEARCH_CONSOLE') != ''))
+	// Chrome to the extension: its user agent, and the hosts it was granted reachable across origins.
+	C.webkit_settings_set_user_agent(s, cs(chrome_user_agent()))
+	allow := cors_allowlist(e.manifest)
+	mut list := unsafe { []voidptr{len: allow.len + 1} } // null-terminated
+	for i, a in allow {
+		list[i] = voidptr(cs(a))
+	}
+	C.webkit_web_view_set_cors_allowlist(v, unsafe { &&char(list.data) })
 	set_str(v, c'ctx', '${kind} ${id}')
 	connect(v, 'load-changed', on_ext_page_load, unsafe { nil })
 	connect(v, 'create', on_ext_page_create, unsafe { nil })
@@ -854,27 +899,17 @@ fn ext_click(id string) {
 	open_card(id, ext_base(id) + e.popup, 360, 480)
 }
 
-// The popup (or options) in a card over the page, next to the column's foot
-// (top right when tabs are across the top), under a 30 px bar with its name and a close.
+// The popup (or options) over the page, as Chrome draws one: the page alone, beside the
+// column's foot (top right when tabs are across the top), on a hairline and a soft shadow.
+// Esc, the button again or a press anywhere on the page puts it away.
 fn open_card(id string, url string, w int, h int) {
-	e := ext_of(id) or { return }
+	ext_of(id) or { return }
 	v := ext_page(id, 'popup', url)
 	if v == unsafe { nil } {
 		return
 	}
 	card := vbox(0)
 	add_class(card, 'extcard')
-	bar := hbox(6)
-	add_class(bar, 'extbar')
-	C.gtk_widget_set_size_request(bar, -1, 30)
-	name := title_label(e.info.name)
-	pack(bar, name, true, 0)
-	x := icon_button('close', 14, 'peekx')
-	C.gtk_widget_set_valign(x, C.GTK_ALIGN_CENTER)
-	C.gtk_widget_set_tooltip_text(x, c'Close (Esc)')
-	connect(x, 'clicked', on_popup_x, unsafe { nil })
-	pack(bar, x, false, 0)
-	pack(card, bar, false, 0)
 	pack(card, v, true, 0)
 	C.gtk_overlay_add_overlay(app.stage, card)
 	// Over the page and the peek, under the field and the other cards.
@@ -886,7 +921,7 @@ fn open_card(id string, url string, w int, h int) {
 }
 
 // The card's place in the stage: a web view would take all the room it is offered,
-// so the card is given exactly its page's size (and its bar), never its natural size.
+// so the card is given exactly its page's size (and its hairline), never its natural size.
 fn on_stage_child_position(stage voidptr, w voidptr, mut a C.GtkAllocation, _ voidptr) int {
 	if app.popup == unsafe { nil } || w != app.popup.card {
 		return 0
@@ -896,9 +931,9 @@ fn on_stage_child_position(stage voidptr, w voidptr, mut a C.GtkAllocation, _ vo
 	top := app.settings.layout == 'top'
 	right := top || app.settings.side_position == 'right'
 	a.width = app.popup.w + 2
-	a.height = app.popup.h + 32
-	a.x = if right { sw - 12 - a.width } else { 12 }
-	a.y = if top { 12 } else { sh - 12 - a.height }
+	a.height = app.popup.h + 2
+	a.x = if right { sw - 10 - a.width } else { 10 }
+	a.y = if top { 10 } else { sh - 10 - a.height }
 	if a.x < 0 {
 		a.x = 0
 	}
@@ -906,10 +941,6 @@ fn on_stage_child_position(stage voidptr, w voidptr, mut a C.GtkAllocation, _ vo
 		a.y = 0
 	}
 	return 1
-}
-
-fn on_popup_x(_ voidptr, _ voidptr) {
-	close_popup()
 }
 
 fn close_popup() {
@@ -1323,8 +1354,23 @@ fn ext_message(from Ctx, body string) {
 				'sender': sender(id, from, p)
 			})
 		}
+		// A manager's desktop app: only from an extension's own pages, as in Chrome.
+		'native.connect', 'native.send' {
+			if own {
+				native_open(id, from, op, p)
+			}
+		}
 		'port.post', 'port.close' {
 			port := jstr(jat(p, 'port'))
+			if port in app.ext_natives {
+				if op == 'port.close' {
+					native_close(port)
+				} else if !native_write(port, jat(p, 'msg')) {
+					native_close(port)
+					native_failed(from, false, n, id, port, 'Error when communicating with the native messaging host.')
+				}
+				return
+			}
 			ends := app.ext_ports[port] or { return }
 			to := if ends.a == from { ends.z } else { ends.a }
 			if op == 'port.close' {
@@ -1543,15 +1589,214 @@ fn ext_message(from Ctx, body string) {
 				app.popup.w = clamp_int(jnum(jat(p, 'w')) or { 360.0 }, 25, 800)
 				app.popup.h = clamp_int(jnum(jat(p, 'h')) or { 480.0 }, 25, 600)
 				C.gtk_widget_queue_resize(app.popup.card)
+				// Where the card was is drawn again too, or its old size stays on the page.
+				C.gtk_widget_queue_draw(app.stage)
 			}
 		}
 		'popup.close' {
 			ext_later('close', id)
 		}
 		else {
+			if os.getenv('SEARCH_CONSOLE') != '' {
+				eprintln('[extension ${id}] unsupported call: ${op}')
+			}
 			reply(from, n, json2.null, "${op} isn't supported in Jñānadvāra")
 		}
 	}
+}
+
+// ---- native messaging: a password manager's desktop app, reached as Chrome reaches it ----
+
+// A port to a host: its process, and who asked.
+@[heap]
+struct Native {
+	ext  string
+	from Ctx
+	one  bool // sendNativeMessage: the first answer, then closed
+	n    json2.Any
+mut:
+	proc &os.Process
+}
+
+// Where Chrome and Chromium look for host manifests, after this browser's own folder: a
+// manager already set up for either needs nothing more.
+fn native_dirs() []string {
+	config := if os.getenv('XDG_CONFIG_HOME').starts_with('/') {
+		os.getenv('XDG_CONFIG_HOME')
+	} else {
+		os.join_path(os.home_dir(), '.config')
+	}
+	return [os.join_path(home(), 'NativeMessagingHosts'),
+		os.join_path(config, 'google-chrome', 'NativeMessagingHosts'),
+		os.join_path(config, 'chromium', 'NativeMessagingHosts'), '/etc/opt/chrome/native-messaging-hosts',
+		'/etc/chromium/native-messaging-hosts']
+}
+
+// The host's program, if `name` is a host this extension may reach: Chrome's rules for the
+// name, the manifest's own name and type, an absolute path, and the extension's origin
+// among allowed_origins.
+fn native_host(name string, ext string, dirs []string) !string {
+	ok_name := name != '' && name.split('.').all(it != ''
+		&& it.bytes().all((it >= `a` && it <= `z`) || (it >= `0` && it <= `9`) || it == `_`))
+	if !ok_name {
+		return error('Invalid native messaging host name specified.')
+	}
+	origin := 'chrome-extension://${ext}/'
+	for dir in dirs {
+		m := read_json(os.join_path(dir, '${name}.json')) or { continue }
+		if jstr(jat(m, 'name')) != name || jstr(jat(m, 'type')) != 'stdio' {
+			continue
+		}
+		path := jstr(jat(m, 'path'))
+		if !path.starts_with('/') {
+			continue
+		}
+		if origin in jstrings(jat(m, 'allowed_origins')) {
+			return path
+		}
+		return error('Access to the specified native messaging host is forbidden.')
+	}
+	return error('Specified native messaging host not found.')
+}
+
+// Chrome's framing: a 4-byte length in the machine's byte order (little-endian here), then JSON.
+fn native_frame(body string) string {
+	n := u32(body.len)
+	head := [u8(n), u8(n >> 8), u8(n >> 16), u8(n >> 24)]
+	return head.bytestr() + body
+}
+
+fn native_write(port string, msg json2.Any) bool {
+	mut h := app.ext_natives[port] or { return false }
+	if !h.proc.is_alive() {
+		return false
+	}
+	h.proc.stdin_write(native_frame(msg.json_str()))
+	return true
+}
+
+fn native_close(port string) {
+	mut h := app.ext_natives[port] or { return }
+	app.ext_natives.delete(port)
+	h.proc.signal_kill()
+	spawn native_reap(h.proc)
+}
+
+fn native_reap(p &os.Process) {
+	mut q := unsafe { p }
+	q.wait()
+	q.close()
+}
+
+fn native_failed(to Ctx, one bool, n json2.Any, ext string, port string, e string) {
+	if one {
+		reply(to, n, json2.null, e)
+	} else {
+		deliver(to, {
+			'kind':  json2.Any('portClosed')
+			'ext':   ext
+			'port':  port
+			'error': e
+		})
+	}
+}
+
+// connectNative (a port) or sendNativeMessage (one message, the first answer back).
+fn native_open(id string, from Ctx, op string, p json2.Any) {
+	one := op == 'native.send'
+	n := jat(p, 'n')
+	port := if one { 'native-once-${ext_token()}' } else { jstr(jat(p, 'port')) }
+	e := ext_of(id) or { return }
+	if 'nativeMessaging' !in jstrings(jat(e.manifest, 'permissions')) {
+		native_failed(from, one, n, id, port, 'Access to the specified native messaging host is forbidden.')
+		return
+	}
+	path := native_host(jstr(jat(p, 'name')), id, native_dirs()) or {
+		native_failed(from, one, n, id, port, err.msg())
+		return
+	}
+	mut proc := os.new_process(path)
+	proc.set_args(['chrome-extension://${id}/'])
+	proc.set_work_folder(os.dir(path))
+	proc.set_redirect_stdio()
+	proc.run()
+	if proc.status != .running {
+		native_failed(from, one, n, id, port, 'Failed to start native messaging host.')
+		return
+	}
+	app.ext_natives[port] = &Native{id, from, one, n, proc}
+	if one && !native_write(port, jat(p, 'msg')) {
+		native_close(port)
+		native_failed(from, one, n, id, port, 'Error when communicating with the native messaging host.')
+		return
+	}
+	spawn native_read(port, proc.stdio_fd[1])
+	spawn native_drain(proc.stdio_fd[2])
+}
+
+fn read_exact(fd int, mut buf []u8) bool {
+	mut got := 0
+	for got < buf.len {
+		r := C.read(fd, unsafe { &u8(buf.data) + got }, usize(buf.len - got))
+		if r <= 0 {
+			return false
+		}
+		got += int(r)
+	}
+	return true
+}
+
+// The host's messages, read off the window's thread (at most 1 MB each, as in Chrome) and
+// handed to it as `port\njson`; `port\n` alone when the host has gone.
+fn native_read(port string, fd int) {
+	for {
+		mut len := []u8{len: 4}
+		if !read_exact(fd, mut len) {
+			break
+		}
+		n := int(u32(len[0]) | u32(len[1]) << 8 | u32(len[2]) << 16 | u32(len[3]) << 24)
+		if n > 1024 * 1024 {
+			break
+		}
+		mut body := []u8{len: n}
+		if !read_exact(fd, mut body) {
+			break
+		}
+		C.g_idle_add(on_native_message, C.g_strdup(cs(port + '\n' + body.bytestr())))
+	}
+	C.g_idle_add(on_native_message, C.g_strdup(cs(port + '\n')))
+}
+
+// The host's stderr, read and dropped, so a talkative host never blocks on a full pipe.
+fn native_drain(fd int) {
+	mut buf := []u8{len: 4096}
+	for C.read(fd, buf.data, usize(buf.len)) > 0 {
+	}
+}
+
+fn on_native_message(data voidptr) int {
+	said_to := take(unsafe { &char(data) })
+	port := said_to.all_before('\n')
+	body := said_to.all_after('\n')
+	h := app.ext_natives[port] or { return 0 }
+	msg := json2.decode[json2.Any](body) or {
+		// The host went away (or broke the framing): the port closes with Chrome's words.
+		native_close(port)
+		native_failed(h.from, h.one, h.n, h.ext, port, 'Native host has exited.')
+		return 0
+	}
+	if h.one {
+		native_close(port)
+		reply(h.from, h.n, msg, '')
+		return 0
+	}
+	deliver(h.from, {
+		'kind': json2.Any('port')
+		'ext':  h.ext
+		'port': port
+		'msg':  msg
+	})
+	return 0
 }
 
 // What would take away the page whose message is being heard waits for that to end.
