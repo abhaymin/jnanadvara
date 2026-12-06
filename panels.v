@@ -402,6 +402,10 @@ fn set_setting(key string, v string) {
 		'passwords' {
 			app.settings.passwords = v
 			ext_rewire()
+			// An offer made for the keeper before would save where you no longer keep passwords.
+			if app.offer_do != unsafe { nil } {
+				hide_offer()
+			}
 		}
 		// Only the ones that come with the browser: your own adapter is set by its box alone.
 		'password_app' {

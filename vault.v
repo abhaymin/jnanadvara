@@ -107,8 +107,14 @@ fn run_adapter(cmd string, args []string, input string, wait_s int) (string, str
 		p.stdin_write(input + '\n')
 	}
 	C.close(p.stdio_fd[0])
+	// The readers own stdout and stderr and close them, so a helper the adapter left running
+	// with them open can't hold this up past its time.
 	out := spawn read_all(p.stdio_fd[1])
 	err := spawn read_all(p.stdio_fd[2])
+	p.stdio_fd = [-1, -1, -1]!
+	defer {
+		p.close()
+	}
 	end := time.now().add_seconds(wait_s)
 	for p.is_alive() {
 		if time.now() > end {
@@ -138,6 +144,7 @@ fn read_all(fd int) string {
 		}
 		all << buf[..n]
 	}
+	C.close(fd)
 	return all.bytestr()
 }
 
@@ -176,6 +183,8 @@ fn app_do(args []string, input string, wait int, then fn (out string, fail strin
 		wait:  wait
 		then:  then
 	}
+	// Kept in `app` while GLib alone holds it, out of the collector's sight.
+	app.jobs << j
 	spawn job_run(cmd, j)
 }
 
@@ -187,6 +196,7 @@ fn job_run(cmd string, j &Job) {
 
 fn on_job_done(data voidptr) int {
 	j := unsafe { &Job(data) }
+	app.jobs = app.jobs.filter(voidptr(it) != data)
 	j.then(j.out, j.fail)
 	return 0
 }

@@ -1,6 +1,7 @@
 module main
 
 import os
+import time
 
 fn test_sign_ins_show_only_on_their_own_site() {
 	assert same_site('example.com', 'https://example.com/login')
@@ -38,4 +39,13 @@ fn test_an_adapter_answers_through_its_exit_code_and_gets_secrets_on_stdin() {
 	assert f6 == 'it took too long to answer'
 	_, f7 := run_adapter(os.join_path(dir, 'none'), [], '', 2)
 	assert f7 == 'missing'
+	// No pipe is left open: twenty calls, a timeout among them, leave as many descriptors as before.
+	time.sleep(5 * time.second) // the timed-out call's sleep lets go of its pipes
+	before := os.ls('/proc/self/fd')!.len
+	for i in 0 .. 20 {
+		run_adapter(a, [if i == 7 { 'locked' } else { 'echo' }], 'x', 2)
+	}
+	run_adapter(a, ['slow'], '', 1)
+	time.sleep(5 * time.second)
+	assert os.ls('/proc/self/fd')!.len == before
 }

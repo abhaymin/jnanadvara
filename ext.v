@@ -1725,13 +1725,16 @@ fn native_open(id string, from Ctx, op string, p json2.Any) {
 		return
 	}
 	app.ext_natives[port] = &Native{id, from, one, n, proc}
+	// The readers own the host's stdout and stderr and close them when it goes; closing them
+	// here, under a read, could hand a reused number to the wrong reader.
+	spawn native_read(port, proc.stdio_fd[1])
+	spawn native_drain(proc.stdio_fd[2])
+	proc.stdio_fd[1] = -1
+	proc.stdio_fd[2] = -1
 	if one && !native_write(port, jat(p, 'msg')) {
 		native_close(port)
 		native_failed(from, one, n, id, port, 'Error when communicating with the native messaging host.')
-		return
 	}
-	spawn native_read(port, proc.stdio_fd[1])
-	spawn native_drain(proc.stdio_fd[2])
 }
 
 fn read_exact(fd int, mut buf []u8) bool {
@@ -1764,6 +1767,7 @@ fn native_read(port string, fd int) {
 		}
 		C.g_idle_add(on_native_message, C.g_strdup(cs(port + '\n' + body.bytestr())))
 	}
+	C.close(fd)
 	C.g_idle_add(on_native_message, C.g_strdup(cs(port + '\n')))
 }
 
@@ -1772,6 +1776,7 @@ fn native_drain(fd int) {
 	mut buf := []u8{len: 4096}
 	for C.read(fd, buf.data, usize(buf.len)) > 0 {
 	}
+	C.close(fd)
 }
 
 fn on_native_message(data voidptr) int {

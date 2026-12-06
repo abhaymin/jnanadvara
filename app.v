@@ -140,6 +140,7 @@ mut:
 	offering        bool
 	vault_pending   Pending
 	offer_do        fn () = unsafe { nil } // what the offer's button does
+	jobs            []&Job // password-manager calls under way
 	vault_items     map[string][]Item // what a password manager's app listed for each tab's site
 	clip_pass       string
 	blur_region     []i64
