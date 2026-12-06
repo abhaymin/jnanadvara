@@ -61,3 +61,216 @@ static inline void search_set_prefers_dark(int dark) {
 	if (s)
 		g_object_set(s, "gtk-application-prefer-dark-theme", dark, NULL);
 }
+
+/* ---- the self-test's real input (selftest.v) ----
+   Events made as the X server and GDK would make them and put on the display's queue, so GTK's
+   own handling runs: the window under the point (GDK's client-side windows, input-only ones
+   included), the implicit grab of a held button, an active grab (a drag, a menu), crossing for
+   hover, and the keymap. Nothing is moved on the screen: the real pointer stays where it is. */
+#include <gdk/gdkx.h>
+
+static GdkWindow *search_held;  /* the window a held button went to: its implicit grab */
+static GdkWindow *search_over;  /* the window the pointer is over, for enter and leave */
+
+/* The last mapped widget at or under `w` whose name (gtk_widget_set_name) holds `name`, case
+   ignored: the one drawn last, over the others. */
+static void search_find(GtkWidget *w, gpointer data) {
+	void **d = data;
+	if (!gtk_widget_get_mapped(w))
+		return;
+	const char *n = gtk_widget_get_name(w);
+	if (strcmp(n, G_OBJECT_TYPE_NAME(w)) != 0) {
+		char *have = g_utf8_casefold(n, -1);
+		if (strstr(have, d[0]))
+			d[1] = w;
+		g_free(have);
+	}
+	if (GTK_IS_CONTAINER(w))
+		gtk_container_forall(GTK_CONTAINER(w), search_find, data);
+}
+
+/* Where the middle of the part named `name` is on the screen; 0 when none is shown. */
+static inline int search_part(GtkWidget *top, const char *name, int *x, int *y) {
+	char *want = g_utf8_casefold(name, -1);
+	void *d[2] = { want, NULL };
+	search_find(top, d);
+	g_free(want);
+	GtkWidget *w = d[1];
+	if (!w)
+		return 0;
+	GtkAllocation a;
+	gtk_widget_get_allocation(w, &a);
+	/* A widget's allocation is in the window it draws on; a windowed one's, in its parent's. */
+	GdkWindow *in = gtk_widget_get_has_window(w) ? gtk_widget_get_parent_window(w) : gtk_widget_get_window(w);
+	int ox = 0, oy = 0;
+	gdk_window_get_origin(in, &ox, &oy);
+	*x = ox + a.x + a.width / 2;
+	*y = oy + a.y + a.height / 2;
+	return 1;
+}
+
+/* The deepest shown window at x, y (relative to `w`, made relative to the one found). */
+static GdkWindow *search_deepest(GdkWindow *w, int *x, int *y) {
+	for (GList *l = gdk_window_peek_children(w); l; l = l->next) {
+		GdkWindow *c = l->data;
+		int cx, cy, cw, ch;
+		if (!gdk_window_is_visible(c))
+			continue;
+		gdk_window_get_geometry(c, &cx, &cy, &cw, &ch);
+		if (*x >= cx && *y >= cy && *x < cx + cw && *y < cy + ch) {
+			*x -= cx;
+			*y -= cy;
+			return search_deepest(c, x, y); /* the first child listed is the topmost */
+		}
+	}
+	return w;
+}
+
+/* The window an event at root x, y goes to, as GDK chooses it: an active grab's, else the held
+   button's, else the deepest under the point that asked for `mask` (walking out to its parents). */
+static GdkWindow *search_target(GdkWindow *top, GdkDevice *dev, int xr, int yr, GdkEventMask mask) {
+	GdkWindow *g = NULL;
+	gboolean owner = FALSE;
+	if (gdk_device_grab_info_libgtk_only(gdk_window_get_display(top), dev, &g, &owner) && !owner)
+		return g;
+	if (search_held)
+		return search_held;
+	int ox, oy, x, y;
+	gdk_window_get_origin(top, &ox, &oy);
+	x = xr - ox;
+	y = yr - oy;
+	GdkWindow *w = search_deepest(top, &x, &y);
+	while (w != top && !(gdk_window_get_events(w) & mask))
+		w = gdk_window_get_parent(w);
+	return w;
+}
+
+static GdkEvent *search_event(GdkEventType type, GdkWindow *w, GdkDevice *dev) {
+	GdkEvent *e = gdk_event_new(type);
+	e->any.window = g_object_ref(w);
+	e->any.send_event = FALSE;
+	gdk_event_set_device(e, dev);
+	gdk_event_set_source_device(e, dev);
+	return e;
+}
+
+static void search_at(GdkWindow *w, int xr, int yr, gdouble *x, gdouble *y) {
+	int ox, oy;
+	gdk_window_get_origin(w, &ox, &oy);
+	*x = xr - ox;
+	*y = yr - oy;
+}
+
+static void search_put(GdkEvent *e) {
+	gdk_display_put_event(gdk_window_get_display(e->any.window), e);
+	gdk_event_free(e);
+}
+
+/* Leaving `from` for `to`, as GDK tells it: a leave to each window `from` is in that `to` isn't,
+   innermost first, then an enter to each `to` is in, outermost first; virtual for the ones
+   the pointer passes through on its way to the innermost. */
+static void search_cross(GdkWindow *from, GdkWindow *to, GdkDevice *dev, guint32 time, int xr, int yr, guint state) {
+	for (int enter = 0; enter < 2; enter++) {
+		GdkWindow *w = enter ? to : from, *other = enter ? from : to;
+		GList *chain = NULL;
+		for (; w && gdk_window_get_window_type(w) != GDK_WINDOW_ROOT; w = gdk_window_get_parent(w)) {
+			GdkWindow *o = other;
+			while (o && o != w)
+				o = gdk_window_get_parent(o);
+			if (o == w) /* a window both are in: nothing crossed from here out */
+				break;
+			chain = enter ? g_list_prepend(chain, w) : g_list_append(chain, w);
+		}
+		for (GList *l = chain; l; l = l->next) {
+			GdkWindow *c = l->data;
+			if (gdk_window_is_destroyed(c) || !(gdk_window_get_events(c) & (enter ? GDK_ENTER_NOTIFY_MASK : GDK_LEAVE_NOTIFY_MASK)))
+				continue;
+			GdkEvent *e = search_event(enter ? GDK_ENTER_NOTIFY : GDK_LEAVE_NOTIFY, c, dev);
+			e->crossing.time = time;
+			search_at(c, xr, yr, &e->crossing.x, &e->crossing.y);
+			e->crossing.x_root = xr;
+			e->crossing.y_root = yr;
+			e->crossing.mode = GDK_CROSSING_NORMAL;
+			e->crossing.detail = c == (enter ? to : from) ? GDK_NOTIFY_NONLINEAR : GDK_NOTIFY_NONLINEAR_VIRTUAL;
+			e->crossing.state = state;
+			search_put(e);
+		}
+		g_list_free(chain);
+	}
+}
+
+/* One pointer event at root x, y: kind 0 moves, 1 presses `button`, 2 releases it, 3 is the
+   second press of a double click (a GDK_2BUTTON_PRESS after it, as GDK adds). `state` holds the
+   buttons already down. Entering and leaving are sent as the window under the pointer changes. */
+static inline void search_pointer(GtkWidget *window, int kind, int button, int xr, int yr, guint state) {
+	GdkWindow *top = gtk_widget_get_window(window);
+	GdkDevice *dev = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_window_get_display(top)));
+	guint32 time = gdk_x11_get_server_time(top);
+	int ox, oy, x = 0, y = 0;
+	gdk_window_get_origin(top, &ox, &oy);
+	x = xr - ox;
+	y = yr - oy;
+	GdkWindow *over = search_deepest(top, &x, &y);
+	if (over != search_over && !search_held) {
+		search_cross(search_over, over, dev, time, xr, yr, state);
+		if (search_over)
+			g_object_unref(search_over);
+		search_over = g_object_ref(over);
+	}
+	GdkEventMask mask = kind == 0 ? (state ? GDK_BUTTON_MOTION_MASK | GDK_BUTTON1_MOTION_MASK | GDK_POINTER_MOTION_MASK : GDK_POINTER_MOTION_MASK)
+		: kind == 2 ? GDK_BUTTON_RELEASE_MASK : GDK_BUTTON_PRESS_MASK;
+	GdkWindow *w = search_target(top, dev, xr, yr, mask);
+	GdkEvent *e;
+	if (kind == 0) {
+		e = search_event(GDK_MOTION_NOTIFY, w, dev);
+		e->motion.time = time;
+		search_at(w, xr, yr, &e->motion.x, &e->motion.y);
+		e->motion.x_root = xr;
+		e->motion.y_root = yr;
+		e->motion.state = state;
+		search_put(e);
+		return;
+	}
+	for (int twice = 0; twice < (kind == 3 ? 2 : 1); twice++) {
+		e = search_event(kind == 2 ? GDK_BUTTON_RELEASE : twice ? GDK_2BUTTON_PRESS : GDK_BUTTON_PRESS, w, dev);
+		e->button.time = time;
+		search_at(w, xr, yr, &e->button.x, &e->button.y);
+		e->button.x_root = xr;
+		e->button.y_root = yr;
+		e->button.button = button;
+		e->button.state = state;
+		search_put(e);
+	}
+	if (kind == 2) {
+		if (search_held)
+			g_object_unref(search_held);
+		search_held = NULL;
+	} else if (!search_held) {
+		search_held = g_object_ref(w);
+	}
+}
+
+/* One key, pressed and let go, as the keymap gives it: to the keyboard's grab (a menu), else the
+   window, which hands it to its focus as it does every key. */
+static inline void search_key(GtkWidget *window, guint keyval, guint state) {
+	GdkWindow *top = gtk_widget_get_window(window);
+	GdkDisplay *d = gdk_window_get_display(top);
+	GdkDevice *dev = gdk_seat_get_keyboard(gdk_display_get_default_seat(d));
+	GdkWindow *g = NULL;
+	gboolean owner = FALSE;
+	GdkWindow *w = gdk_device_grab_info_libgtk_only(d, dev, &g, &owner) ? g : top;
+	GdkKeymapKey *keys = NULL;
+	gint n = 0;
+	gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(d), keyval, &keys, &n);
+	guint32 time = gdk_x11_get_server_time(top);
+	for (int up = 0; up < 2; up++) {
+		GdkEvent *e = search_event(up ? GDK_KEY_RELEASE : GDK_KEY_PRESS, w, dev);
+		e->key.time = time;
+		e->key.state = state;
+		e->key.keyval = keyval;
+		e->key.hardware_keycode = n ? keys[0].keycode : 0;
+		e->key.group = n ? keys[0].group : 0;
+		search_put(e);
+	}
+	g_free(keys);
+}

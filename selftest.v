@@ -19,6 +19,17 @@
 // After go and key Back/Forward/Reload it waits for the page's load to finish (up to 15 s).
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
 //   quit                       end (the report is written as steps run)
+//
+// Real input: events made as the system makes them and put on the display's queue (search.h),
+// so GTK's own hit-testing, hover, drag and drop and key handling run. <part> is any piece of
+// the name a widget was given (`name`, as view.rs `probe`): newtab, door, ext-door, field,
+// store-add, find-setting, "row <address> <title>", "close …", "pin …", "section <id>",
+// "switch <id>", "choice <id> <label>", "picture <id> <label>". The last one shown wins.
+//   click <part> / dblclick <part> / rclick <part> / hover <part>
+//   drag <part> -> <part>      press on one, move in steps, release on the other
+//   type <text>                each character as its key
+//   press <keys>               one combo: enter, escape, mod-t (mod is Ctrl), mod-shift-t…
+//   expect part <part> | setting <key> <json> | order <a> <b>
 module main
 
 import os
@@ -37,6 +48,21 @@ mut:
 	tab    u64 // the tab whose load is waited for, and its loads before
 	loads  u32
 	tries  int
+	queue  []Input // pointer and key events, one every 40 ms
+	drag   string  // the part a drag is going to
+	from_x int
+	from_y int
+}
+
+// One event of real input: kind 0 moves, 1 presses, 2 releases, 3 double-presses (search.h),
+// 4 is a key.
+struct Input {
+	kind   int
+	button int
+	x      int
+	y      int
+	state  u32
+	keyval u32
 }
 
 // Starts the script named by SEARCH_TEST, if any, once the window is up.
@@ -142,6 +168,12 @@ fn test_step() {
 		test_finish()
 		return
 	}
+	// Input put on the display's queue is handled when the main loop gets to it, which a page
+	// starting up can hold back: the next step waits for it, as a person waits to see it land.
+	if t.queue.len > 0 || C.gdk_events_pending() != 0 {
+		later(100)
+		return
+	}
 	line := t.steps[t.next]
 	t.next++
 	verb := line.all_before(' ')
@@ -223,6 +255,86 @@ fn test_step() {
 				return
 			}
 		}
+		'click', 'dblclick', 'rclick', 'hover' {
+			mut x, mut y := 0, 0
+			if C.search_part(app.window, cs(rest), &x, &y) == 0 {
+				judge(line, false, 'nothing shown as "${rest}"')
+			} else {
+				button := if verb == 'rclick' { 3 } else { 1 }
+				t.queue << Input{
+					x: x
+					y: y
+				}
+				if verb != 'hover' {
+					t.queue << Input{1, button, x, y, 0, 0}
+					t.queue << Input{2, button, x, y, button_mask(button), 0}
+				}
+				if verb == 'dblclick' {
+					t.queue << Input{3, button, x, y, 0, 0}
+					t.queue << Input{2, button, x, y, button_mask(button), 0}
+				}
+				pause = 700
+			}
+		}
+		'drag' {
+			from, to := rest.all_before('->').trim_space(), rest.all_after('->').trim_space()
+			mut x, mut y, mut x2, mut y2 := 0, 0, 0, 0
+			if C.search_part(app.window, cs(from), &x, &y) == 0
+				|| C.search_part(app.window, cs(to), &x2, &y2) == 0 {
+				judge(line, false, 'nothing shown as "${from}" or "${to}"')
+			} else {
+				// Press and move a little to start the drag; where the target is is read once
+				// the drag has begun (the pins' place shows), as a person would aim.
+				mask := button_mask(1)
+				t.queue << Input{
+					x: x
+					y: y
+				}
+				t.queue << Input{1, 1, x, y, 0, 0}
+				// Past the desktop's drag threshold (GTK's 8 px, KDE's 10 and more when scaled).
+				for i in 1 .. 5 {
+					t.queue << Input{0, 0, x, y - 6 * i, mask, 0}
+				}
+				t.drag, t.from_x, t.from_y = to, x, y - 24
+				C.g_timeout_add(500, on_test_drag, unsafe { nil })
+				pause = 1500
+			}
+		}
+		'type', 'press' {
+			mut bad := ''
+			if verb == 'type' {
+				for c in rest.runes() {
+					kv := C.gdk_unicode_to_keyval(u32(c))
+					t.queue << Input{
+						kind:   4
+						keyval: kv
+						state:  if c.str() != c.str().to_lower() {
+							u32(C.GDK_SHIFT_MASK)
+						} else {
+							0
+						}
+					}
+				}
+			} else {
+				kv, state := key_of(rest)
+				if kv == 0 {
+					bad = rest
+				}
+				t.queue << Input{
+					kind:   4
+					keyval: kv
+					state:  state
+				}
+			}
+			if bad != '' {
+				t.queue.clear()
+				judge(line, false, "can't read the key ${bad}")
+			} else {
+				pause = 400 + 40 * t.queue.len
+				// Return in the field opens a page: wait for it as `go` does.
+				wait_load = verb == 'press' && rest == 'enter'
+			}
+		}
 		'quit' {
 			test_finish()
 			return
@@ -230,6 +342,9 @@ fn test_step() {
 		else {
 			judge(line, false, 'unknown step')
 		}
+	}
+	if t.queue.len > 0 {
+		C.g_timeout_add(40, on_test_input, unsafe { nil })
 	}
 	if wait_load {
 		t.tab = active_id()
@@ -322,6 +437,34 @@ fn test_expect(line string, what string, want string, id u64) {
 			got = if store_page(t.url) != none { 'on' } else { 'off' }
 			ok = got == want
 		}
+		'part' {
+			mut x, mut y := 0, 0
+			ok = C.search_part(app.window, cs(want), &x, &y) != 0
+		}
+		'setting' {
+			key, value := want.all_before(' '), if want.contains(' ') {
+				want.all_after(' ')
+			} else {
+				'null'
+			}
+			all := json2.decode[json2.Any](json2.encode(app.settings)) or { json2.Any('') }.as_map()
+			now := (all[key] or { json2.null }).json_str()
+			got = now
+			ok = now == (json2.decode[json2.Any](value) or { json2.Any('\x01') }).json_str()
+		}
+		'order' {
+			a, b := want.all_before(' '), want.all_after(' ')
+			mut i, mut j := -1, -1
+			for n, tb in s.tabs {
+				if i < 0 && tb.url.contains(a) {
+					i = n
+				}
+				if j < 0 && tb.url.contains(b) {
+					j = n
+				}
+			}
+			ok, got = i >= 0 && j >= 0 && i < j, '${i} ${j}'
+		}
 		'saved' {
 			save_now()
 			saved := read_file('session.json')
@@ -337,6 +480,81 @@ fn test_expect(line string, what string, want string, id u64) {
 		it.url
 	}}')
 	judge(line, ok, 'got ${got} (tabs ${ids.join(' ')})')
+}
+
+fn button_mask(button int) u32 {
+	return if button == 3 { u32(C.GDK_BUTTON3_MASK) } else { u32(C.GDK_BUTTON1_MASK) }
+}
+
+// A combo as `press` writes it, like mod-shift-t: its key and the modifiers held.
+fn key_of(combo string) (u32, u32) {
+	parts := combo.split('-')
+	mut state := u32(0)
+	for m in parts[..parts.len - 1] {
+		state |= match m {
+			'mod', 'ctrl' { u32(C.GDK_CONTROL_MASK) }
+			'shift' { u32(C.GDK_SHIFT_MASK) }
+			'alt' { u32(C.GDK_MOD1_MASK) }
+			else { return 0, 0 }
+		}
+	}
+	k := parts.last()
+	mut kv := match k {
+		'enter' { C.gdk_keyval_from_name(c'Return') }
+		'escape' { C.gdk_keyval_from_name(c'Escape') }
+		'space' { C.gdk_keyval_from_name(c'space') }
+		else { u32(0) }
+	}
+	if kv == 0 && k.runes().len == 1 {
+		// Shift gives the capital, as the keymap does.
+		kv = C.gdk_unicode_to_keyval(u32(if state & u32(C.GDK_SHIFT_MASK) != 0 {
+			k.to_upper().runes()[0]
+		} else {
+			k.runes()[0]
+		}))
+	}
+	if kv == 0 {
+		kv = C.gdk_keyval_from_name(cs(k.capitalize()))
+	}
+	return if kv == 0xffffff { u32(0) } else { kv }, state
+}
+
+// Delivers the next event of real input, each in a turn of its own as the system would, so GTK
+// draws and answers (a drag's round trips) between them.
+fn on_test_input(_ voidptr) int {
+	mut t := app.test
+	if t == unsafe { nil } || t.queue.len == 0 {
+		return 0
+	}
+	e := t.queue[0]
+	t.queue.delete(0)
+	if e.kind == 4 {
+		C.search_key(app.window, e.keyval, e.state)
+	} else {
+		C.search_pointer(app.window, e.kind, e.button, e.x, e.y, e.state)
+	}
+	return if t.queue.len > 0 { 1 } else { 0 }
+}
+
+// The rest of a drag, once it has begun: on to where the target is shown now, and let go.
+fn on_test_drag(_ voidptr) int {
+	mut t := app.test
+	if t == unsafe { nil } {
+		return 0
+	}
+	mut x, mut y := 0, 0
+	mask := button_mask(1)
+	if C.search_part(app.window, cs(t.drag), &x, &y) == 0 {
+		x, y = t.from_x, t.from_y
+		test_log('FAIL drag: "${t.drag}" went away during the drag')
+		t.failed++
+	}
+	for i in 1 .. 9 {
+		t.queue << Input{0, 0, t.from_x + (x - t.from_x) * i / 8, t.from_y + (y - t.from_y) * i / 8, mask, 0}
+	}
+	t.queue << Input{2, 1, x, y, mask, 0}
+	C.g_timeout_add(40, on_test_input, unsafe { nil })
+	return 0
 }
 
 fn test_finish() {

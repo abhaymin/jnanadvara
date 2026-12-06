@@ -371,6 +371,13 @@ fn C.search_ext_context(data &char, cache &char) voidptr
 fn C.search_draw(w voidptr, cr voidptr)
 fn C.search_prefers_dark() int
 fn C.search_set_prefers_dark(dark int)
+fn C.search_part(top voidptr, name &char, x &int, y &int) int
+fn C.search_pointer(window voidptr, kind int, button int, x int, y int, state u32)
+fn C.search_key(window voidptr, keyval u32, state u32)
+fn C.gtk_widget_set_name(w voidptr, name &char)
+fn C.gdk_keyval_from_name(name &char) u32
+fn C.gdk_unicode_to_keyval(c u32) u32
+fn C.gdk_events_pending() int
 
 // ---- helpers ----
 
@@ -406,6 +413,11 @@ fn take(p &char) string {
 
 fn gb(b bool) int {
 	return if b { 1 } else { 0 }
+}
+
+// What the self-test calls a part (../antarjala/src/view.rs `probe`): `click <name>` finds it.
+fn part_name(w voidptr, n string) {
+	C.gtk_widget_set_name(w, cs(n))
 }
 
 fn add_class(w voidptr, names ...string) {

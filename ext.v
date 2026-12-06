@@ -2126,6 +2126,7 @@ fn store_bar_update() {
 	if state == 'add' {
 		b := act_button('Add to Jñānadvāra', on_store_add)
 		add_class(b, 'primary')
+		part_name(b, 'store-add')
 		set_str(b, c'ext', id)
 		pack(bar, b, false, 0)
 	} else if state != 'busy' {

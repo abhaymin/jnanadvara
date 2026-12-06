@@ -268,6 +268,7 @@ fn build() {
 	newtab := C.gtk_button_new()
 	app.newtab = newtab
 	add_class(newtab, 'newtab')
+	part_name(newtab, 'newtab')
 	C.gtk_widget_set_can_focus(newtab, 0)
 	newtab_line := hbox(10)
 	pack(newtab_line, drawn('plus', 12), false, 0)
@@ -287,12 +288,14 @@ fn build() {
 	add_class(foot, 'foot')
 	door := icon_button('settings', 15, 'door')
 	C.gtk_widget_set_tooltip_text(door, c'Settings')
+	part_name(door, 'door')
 	pack(foot, door, false, 0)
 	app.space_label = C.gtk_label_new(c'')
 	add_class(app.space_label, 'space')
 	pack(foot, app.space_label, false, 0)
 	ext_door := icon_button('puzzle', 15, 'door')
 	C.gtk_widget_set_tooltip_text(ext_door, c'Extensions')
+	part_name(ext_door, 'ext-door')
 	C.gtk_box_pack_end(foot, ext_door, 0, 0, 0)
 	app.ext_bar = hbox(2)
 	C.gtk_box_pack_end(foot, app.ext_bar, 0, 0, 0)
@@ -393,6 +396,7 @@ fn build() {
 	// The one field, over the page.
 	app.field = vbox(2)
 	add_class(app.field, 'card', 'field')
+	part_name(app.field, 'field')
 	C.gtk_widget_set_size_request(app.field, 560, -1)
 	C.gtk_widget_set_halign(app.field, C.GTK_ALIGN_CENTER)
 	C.gtk_widget_set_valign(app.field, C.GTK_ALIGN_START)
@@ -1292,6 +1296,12 @@ struct Line {
 	gear    bool // Settings, which shows the gear
 }
 
+// The tab's part name for the self-test: its bare address and title, as Antarjāla's.
+fn (l Line) part() string {
+	t := tab(l.id) or { return '' }
+	return '${bare(t.url)} ${t.title}'
+}
+
 // Draws the column (and the strip) from the model. Cheap enough to do whole,
 // except under a carried tab or a name being typed, which mustn't be swept away.
 fn render() {
@@ -1343,6 +1353,7 @@ fn render() {
 			C.gtk_label_new(cs(l.letter))
 		})
 		set_id(b, l.id)
+		part_name(b, 'pin ${l.part()}')
 		connect(b, 'clicked', on_tab_clicked, unsafe { nil })
 		connect(b, 'button-press-event', on_tab_press, unsafe { nil })
 		drag_source(b, l.id)
@@ -1441,6 +1452,7 @@ fn tab_row(l Line, colour int) voidptr {
 		add_class(row, 'g${colour}')
 	}
 	set_id(row, l.id)
+	part_name(row, 'row ${l.part()}')
 	C.gtk_widget_set_can_focus(row, 0)
 	hold := C.gtk_event_box_new()
 	C.gtk_event_box_set_visible_window(hold, 0)
@@ -1449,6 +1461,7 @@ fn tab_row(l Line, colour int) voidptr {
 	pack(line, title_label(l.name), true, 0)
 	x := icon_button('close', 9, 'x')
 	set_id(x, l.id)
+	part_name(x, 'close ${l.part()}')
 	connect(x, 'clicked', on_tab_x, unsafe { nil })
 	pack(line, x, false, 0)
 	C.gtk_container_add(hold, line)

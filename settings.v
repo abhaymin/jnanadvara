@@ -193,6 +193,7 @@ fn settings_page() {
 	pack(find, glass, false, 0)
 	app.set_find = C.gtk_entry_new()
 	C.gtk_entry_set_placeholder_text(app.set_find, c'Find a setting')
+	part_name(app.set_find, 'find-setting')
 	pack(find, app.set_find, true, 0)
 	pack(nav, find, false, 0)
 	app.set_nav = vbox(2)
@@ -269,6 +270,7 @@ fn settings_fill() {
 			C.gtk_widget_set_margin_top(b, 8)
 		}
 		set_str(b, c'section', sec.id)
+		part_name(b, 'section ${sec.id}')
 		connect(b, 'clicked', on_section, unsafe { nil })
 		pack(app.set_nav, b, false, 0)
 	}
@@ -345,6 +347,22 @@ fn setting_row(e SettingEntry) voidptr {
 		pack(row, control, false, 0)
 	}
 	return row
+}
+
+// A setting's control as Antarjāla's self-test names it (view.rs `toggle`, `pictures`).
+fn part_id(key string) string {
+	return match key {
+		'wall_behind' { 'set-behind' }
+		'side_hides' { 'set-hides' }
+		'hide_new_tab_row' { 'set-newtab' }
+		'shows_reading' { 'set-reading' }
+		'split_view' { 'set-split' }
+		'keep_awake' { 'set-awake' }
+		'peek', 'glass', 'dusk', 'tiles', 'shield' { 'set-${key}' }
+		'where' { 'layout' }
+		'page_card' { 'page' }
+		else { key }
+	}
 }
 
 // An on/off setting's state, by its name in settings.json.
@@ -447,6 +465,7 @@ fn setting_control(key string) voidptr {
 			sw := C.gtk_switch_new()
 			C.gtk_switch_set_active(sw, gb(setting_on(key)))
 			set_str(sw, c'key', key)
+			part_name(sw, 'switch ${part_id(key)}')
 			connect(sw, 'state-set', on_setting_switch, unsafe { nil })
 			pointer(sw)
 			sw
@@ -509,6 +528,7 @@ fn picks(key string, options [][]string, now string) voidptr {
 	for o in options {
 		c := flat_button(o[1])
 		add_class(c, 'pick')
+		part_name(c, 'choice ${part_id(key)} ${o[1]}')
 		C.gtk_container_add(f, pick_of(c, key, o[0], o[0] == now))
 	}
 	return f
@@ -533,6 +553,7 @@ fn shots(key string, options [][]string, now string) voidptr {
 		add_class(name, 'shotname')
 		pack(inner, name, false, 0)
 		C.gtk_container_add(b, inner)
+		part_name(b, 'picture ${part_id(key)} ${o[1]}')
 		pack(row, pick_of(b, key, o[0], o[0] == now), false, 0)
 	}
 	return row
