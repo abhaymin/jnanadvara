@@ -37,7 +37,7 @@ fn test_find_a_setting() {
 	all := setting_entries(Settings{}, 'Home')
 	title, general := settings_shown(all, 'general', '')
 	assert title == 'General'
-	assert general.map(it.title) == ['Search engine', 'Translate pages to', 'Site keywords',
+	assert general.map(it.title) == ['Search engine', 'Site keywords', 'Language', 'Translate pages to',
 		'Peek at links']
 	found, hits := settings_shown(all, 'general', '  SLEEP ')
 	assert found == 'Settings matching “sleep”'

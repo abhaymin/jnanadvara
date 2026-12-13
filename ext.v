@@ -1039,8 +1039,7 @@ fn reply(to Ctx, n json2.Any, value json2.Any, error string) {
 
 // The tabs on screen: the selected one, or a split's two.
 fn shown_ids() []u64 {
-	s := cur()
-	return if s.split_l != 0 { [s.split_l, s.split_r] } else { [s.active] }
+	return cur().shown()
 }
 
 fn tab_info(id u64) json2.Any {
@@ -1740,7 +1739,7 @@ fn native_open(id string, from Ctx, op string, p json2.Any) {
 fn read_exact(fd int, mut buf []u8) bool {
 	mut got := 0
 	for got < buf.len {
-		r := C.read(fd, unsafe { &u8(buf.data) + got }, usize(buf.len - got))
+		r := C.read(fd, unsafe { &u8(buf.data) + got }, u64(buf.len - got))
 		if r <= 0 {
 			return false
 		}
@@ -1774,7 +1773,7 @@ fn native_read(port string, fd int) {
 // The host's stderr, read and dropped, so a talkative host never blocks on a full pipe.
 fn native_drain(fd int) {
 	mut buf := []u8{len: 4096}
-	for C.read(fd, buf.data, usize(buf.len)) > 0 {
+	for C.read(fd, buf.data, u64(buf.len)) > 0 {
 	}
 	C.close(fd)
 }
@@ -1849,7 +1848,7 @@ fn ext_options(id string) {
 fn fetch(id string, to string) ! {
 	url := 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${chrome_version}&acceptformat=crx2,crx3&x=id%3D${id}%26uc'
 	curl := os.find_abs_path_of_executable('curl') or {
-		return error("Couldn't reach the Chrome Web Store: curl isn't installed")
+		return error(fill("Couldn't reach the Chrome Web Store: {why}", {'why': 'curl'}))
 	}
 	mut p := os.new_process(curl)
 	p.set_args(['-fsSL', '--max-time', '120', '-o', to, url])
@@ -1860,10 +1859,10 @@ fn fetch(id string, to string) ! {
 	code := p.code
 	p.close()
 	if code != 0 {
-		return error('The Chrome Web Store answered: ${said_back}')
+		return error(fill('The Chrome Web Store answered: {why}', {'why': said_back}))
 	}
 	if os.file_size(to) == 0 {
-		return error('The Chrome Web Store has nothing for that id — it may have been taken down')
+		return error('The Chrome Web Store has nothing for that id. It may have been taken down')
 	}
 }
 
@@ -2083,7 +2082,7 @@ fn check(folder string) ! {
 		return error("There's no manifest.json in it")
 	}
 	if jat(manifest, 'theme') is map[string]json2.Any {
-		return error("Chrome themes aren't supported in Jñānadvāra: choose a background in Settings › Appearance")
+		return error("Chrome themes aren't supported: choose a background in Settings › Appearance")
 	}
 	version := jnum(jat(manifest, 'manifest_version')) or { 0.0 }
 	if version != 2 && version != 3 {
@@ -2163,7 +2162,7 @@ fn ext_add_folder(typed string) {
 	id := unpacked_id(folder)
 	into := os.join_path(ext_dir(), id)
 	if real.starts_with(os.real_path(ext_dir()) + '/') {
-		show_note('That folder is already one of Jñānadvāra’s')
+		show_note(fill("That folder is already one of {app}'s", {}))
 		return
 	}
 	os.rmdir_all(into) or {}
@@ -2192,7 +2191,7 @@ fn ext_installed(info Installed) {
 	run_background(info.id)
 	ext_buttons()
 	ext_panel_refresh()
-	show_note('Added ${e.info.name}. Pages opened from now on have it.')
+	show_note(fill('Added {name}. Pages opened from now on have it; reload one to use it there.', {'name': e.info.name}))
 }
 
 fn ext_set_enabled(id string, on bool) {
@@ -2328,8 +2327,9 @@ fn store_bar_update() {
 	// Until the store page names it, it is "this extension" (its title is still its address then).
 	name := t.title.trim_string_right(' - Chrome Web Store').trim_space()
 	named := name != '' && !name.contains('chromewebstore.') && !name.starts_with('http')
-	this := if named { name } else { 'this extension' }
-	cap := if named { name } else { 'This extension' }
+	who := {
+		'name': name
+	}
 	e := ext_of(id) or { &Ext{} }
 	busy := id in app.ext_busy
 	state := if e.info.id == '' {
@@ -2339,21 +2339,21 @@ fn store_bar_update() {
 	} else {
 		'off'
 	}
-	key := '${id} ${state} ${name}'
+	key := '${id} ${state} ${name} ${spoken.code}'
 	if key == app.store_key {
 		return
 	}
 	app.store_key = key
 	line, sub := match state {
 		'on' {
-			'${cap} is in Jñānadvāra', 'Find it under Extensions in Settings, or pinned beside the tabs'
+			fill(if named { '{name} is in {app}' } else { 'This extension is in {app}' }, who), 'Find it under Extensions in Settings, or pinned beside the tabs'
 		}
-		'off' { '${cap} is in Jñānadvāra, turned off', 'Turn it on in Settings › Extensions' }
+		'off' { fill(if named { '{name} is in {app}, turned off' } else { 'This extension is in {app}, turned off' }, who), 'Turn it on in Settings › Extensions' }
 		'busy' {
-			'Adding ${this}…', 'Downloading from the Chrome Web Store and checking its signature'
+			fill(if named { 'Adding {name}…' } else { 'Adding this extension…' }, who), 'Downloading from the Chrome Web Store and checking its signature'
 		}
 		else {
-			'Add ${this} to Jñānadvāra?', 'It can read and change the sites it asks for. Check its permissions on this page first'
+			fill(if named { 'Add {name} to {app}?' } else { 'Add this extension to {app}?' }, who), 'It can read and change the sites it asks for. Check its permissions on this page first'
 		}
 	}
 	bar := app.store_bar
@@ -2368,13 +2368,13 @@ fn store_bar_update() {
 	add_class(head, 'head')
 	C.gtk_label_set_ellipsize(head, C.PANGO_ELLIPSIZE_END)
 	pack(words, head, false, 0)
-	low := label(sub)
+	low := label(tr(sub))
 	add_class(low, 'sub')
 	C.gtk_label_set_ellipsize(low, C.PANGO_ELLIPSIZE_END)
 	pack(words, low, false, 0)
 	pack(bar, words, true, 0)
 	if state == 'add' {
-		b := act_button('Add to Jñānadvāra', on_store_add)
+		b := act_button(fill('Add to {app}', {}), on_store_add)
 		add_class(b, 'primary')
 		part_name(b, 'store-add')
 		set_str(b, c'ext', id)
@@ -2422,6 +2422,7 @@ fn ext_controls(id string) voidptr {
 
 fn ext_action(text string, act string, id string) voidptr {
 	b := act_button(text, on_ext_action)
+	part_name(b, 'button ${text.to_lower()}')
 	set_str(b, c'ext', id)
 	set_str(b, c'act', act)
 	return b
@@ -2433,7 +2434,14 @@ fn on_ext_action(b voidptr, _ voidptr) {
 		'open' { ext_click(id) }
 		'pin' { ext_set_pinned(id) }
 		'options' { ext_options(id) }
-		else { ext_remove(id, true) }
+		else {
+			// Removing takes what it stored with it, so it is asked first.
+			name := app.exts.filter(it.info.id == id)[0] or { return }.info.name
+			show_offer('Remove ${name} and everything it has stored?', 'Remove')
+			app.offer_do = fn [id] () {
+				ext_remove(id, true)
+			}
+		}
 	}
 }
 
@@ -2446,7 +2454,7 @@ fn on_ext_switch(s voidptr, state int, _ voidptr) int {
 fn ext_entry_line(hint string, button string, handler voidptr) voidptr {
 	line := hbox(6)
 	e := C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(e, cs(hint))
+	C.gtk_entry_set_placeholder_text(e, cs(tr(hint)))
 	pack(line, e, true, 0)
 	b := flat_button(button)
 	pointer(b)

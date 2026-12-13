@@ -118,18 +118,18 @@ fn keyword_address(typed string) string {
 fn keyword_problem(word string, template string, keywords []Keyword) string {
 	w := word.trim_space()
 	if w == '' {
-		return 'A word to type first, like yt'
+		return tr('A word to type first, like yt')
 	}
 	if w.fields().len != 1 {
-		return 'One word, with no spaces in it'
+		return tr('One word, with no spaces in it')
 	}
 	for k in keywords {
 		if k.keyword.to_lower() == w.to_lower() {
-			return '${k.keyword} already goes to ${site_name(k.template)}'
+			return fill('{word} already goes to {site}', {'word': k.keyword, 'site': site_name(k.template)})
 		}
 	}
 	if !accepts(keyword_address(template)) {
-		return 'An http or https address with %s once, where the words go'
+		return tr('An http or https address with %s once, where the words go')
 	}
 	return ''
 }

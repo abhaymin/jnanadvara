@@ -138,7 +138,7 @@ fn read_all(fd int) string {
 	mut all := []u8{}
 	mut buf := []u8{len: 4096}
 	for {
-		n := C.read(fd, buf.data, usize(buf.len))
+		n := C.read(fd, buf.data, u64(buf.len))
 		if n <= 0 {
 			break
 		}
@@ -227,8 +227,8 @@ fn app_list(url string, then fn (items []Item, fail string)) {
 fn say_fail(fail string) {
 	name := app_name()
 	show_note(match fail {
-		'locked' { '${name} is locked' }
-		'missing' { "${name} isn't set up on this computer (Settings › Passwords)" }
+		'locked' { fill('{name} is locked', {'name': name}) }
+		'missing' { fill("{name} isn't set up on this computer (Settings › Passwords)", {'name': name}) }
 		else { '${name}: ${fail}' }
 	})
 }
@@ -239,10 +239,10 @@ fn check_keeper() {
 		name := app_name()
 		match fail {
 			'' {
-				show_note('${name} is connected and unlocked')
+				show_note(fill('{name} is connected and unlocked', {'name': name}))
 			}
 			'locked' {
-				show_offer('${name} is connected but locked', 'Unlock')
+				show_offer(fill('{name} is connected but locked', {'name': name}), 'Unlock')
 				app.offer_do = fn () {
 					app_do(['unlock'], '', 300, fn (_ string, fail string) {
 						if fail == '' {
@@ -366,7 +366,7 @@ fn moved_on(id u64) {
 		return
 	}
 	app.vault_pending = Pending{}
-	who := if p.user == '' { 'this sign-in' } else { p.user }
+	who := if p.user == '' { tr('this sign-in') } else { p.user }
 	site := p.host.trim_string_left('www.')
 	match keeper() {
 		'browser' {
@@ -375,7 +375,7 @@ fn moved_on(id u64) {
 					return
 				}
 			}
-			show_offer('Save the password for ${who} on ${site}?', 'Save')
+			show_offer(fill('Save the password for {who} on {site}?', {'who': who, 'site': site}), 'Save')
 			app.offer_do = fn [p] () {
 				ok := keep_password(p.host, p.user, p.pass)
 				show_note(if ok { 'Saved to your keyring' } else { "The keyring didn't take it" })
@@ -389,14 +389,14 @@ fn moved_on(id u64) {
 				}
 				same := items.filter(it.user == p.user)
 				if same.len == 0 {
-					offer_to_app(p, url, '', 'Save the password for ${who} on ${site} to ${app_name()}?')
+					offer_to_app(p, url, '', fill('Save the password for {who} on {site} to {name}?', {'who': who, 'site': site, 'name': app_name()}))
 					return
 				}
 				// Already kept: offered only if the password changed.
 				item_id := same[0].id
 				app_do(['get', item_id], '', 20, fn [p, url, item_id, who, site] (out string, fail string) {
 					if fail == '' && out.all_before('\n').trim_right('\r') != p.pass {
-						offer_to_app(p, url, item_id, 'Update the password for ${who} on ${site} in ${app_name()}?')
+						offer_to_app(p, url, item_id, fill('Update the password for {who} on {site} in {name}?', {'who': who, 'site': site, 'name': app_name()}))
 					}
 				})
 			})
@@ -414,7 +414,7 @@ fn offer_to_app(p Pending, url string, item_id string, text string) {
 		}
 		app_do(args, p.pass, 60, fn (_ string, fail string) {
 			if fail == '' {
-				show_note('Saved to ${app_name()}')
+				show_note(fill('Saved to {name}', {'name': app_name()}))
 			} else {
 				say_fail(fail)
 			}
@@ -423,11 +423,11 @@ fn offer_to_app(p Pending, url string, item_id string, text string) {
 }
 
 fn passwords_panel() {
-	head := label('Passwords')
+	head := label(tr('Passwords'))
 	add_class(head, 'head')
 	pack(app.panel, head, false, 0)
 	panel_list('Search passwords')
-	hint := label('Kept in your desktop keyring. Jñānadvāra offers to save a sign-in once the page moves on.')
+	hint := label(fill('Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.', {}))
 	add_class(hint, 'sub')
 	C.gtk_label_set_line_wrap(hint, 1)
 	pack(app.panel, hint, false, 0)

@@ -123,3 +123,20 @@ fn test_group_menu_steps() {
 	assert !shown_in_group(s, 1, false)
 	assert shown_in_group(s, 0, false)
 }
+
+fn test_up_to_four_tabs_share_a_split() {
+	mut s := space_of_tabs('1 2 3 4 5 6/p')
+	s.active = 1
+	assert join_split(mut s, 3, 1) && s.splits == [[u64(1), 3]]
+	assert s.tabs.filter(!it.pinned).map(it.id) == [u64(1), 3, 2, 4, 5] // beside the tab it joined
+	assert join_split(mut s, 4, 3) && join_split(mut s, 2, 1)
+	assert s.shown() == [u64(1), 3, 4, 2]
+	assert !join_split(mut s, 5, 1) // four at most
+	assert join_split(mut s, 5, 6) && s.splits.len == 2 // a pin comes down to join
+	assert join_split(mut s, 2, 5) // out of one split, into another
+	assert s.splits == [[u64(1), 3, 4], [u64(6), 5, 2]]
+	s.tabs = s.tabs.filter(it.id !in [u64(3), 4])
+	normalize(mut s)
+	assert s.splits == [[u64(6), 5, 2]] // one page alone is no split
+	assert s.shown() == [u64(1)]
+}

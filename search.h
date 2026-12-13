@@ -89,13 +89,17 @@ static void search_find(GtkWidget *w, gpointer data) {
 		gtk_container_forall(GTK_CONTAINER(w), search_find, data);
 }
 
-/* Where the middle of the part named `name` is on the screen; 0 when none is shown. */
-static inline int search_part(GtkWidget *top, const char *name, int *x, int *y) {
+static inline GtkWidget *search_named(GtkWidget *top, const char *name) {
 	char *want = g_utf8_casefold(name, -1);
 	void *d[2] = { want, NULL };
 	search_find(top, d);
 	g_free(want);
-	GtkWidget *w = d[1];
+	return d[1];
+}
+
+/* Where the middle of the part named `name` is on the screen; 0 when none is shown. */
+static inline int search_part(GtkWidget *top, const char *name, int *x, int *y) {
+	GtkWidget *w = search_named(top, name);
 	if (!w)
 		return 0;
 	GtkAllocation a;
@@ -247,6 +251,22 @@ static inline void search_pointer(GtkWidget *window, int kind, int button, int x
 		search_held = NULL;
 	} else if (!search_held) {
 		search_held = g_object_ref(w);
+	}
+}
+
+/* A drag takes the button's release for itself, so what was under the press (a list and its rows)
+   still thinks the button is down and swallows the next click. Tells each, from `w` out, it isn't. */
+static inline void search_let_go(GtkWidget *w) {
+	for (; w; w = gtk_widget_get_parent(w)) {
+		if (!gtk_widget_get_realized(w))
+			continue;
+		GdkEvent *e = gdk_event_new(GDK_GRAB_BROKEN);
+		e->grab_broken.window = g_object_ref(gtk_widget_get_window(w));
+		e->grab_broken.send_event = TRUE;
+		e->grab_broken.implicit = TRUE;
+		gdk_event_set_device(e, gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(w))));
+		gtk_widget_event(w, e);
+		gdk_event_free(e);
 	}
 }
 

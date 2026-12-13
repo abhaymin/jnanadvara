@@ -50,6 +50,7 @@ mut:
 	tries  int
 	queue  []Input // pointer and key events, one every 40 ms
 	drag   string  // the part a drag is going to
+	merge  bool    // onto its middle, to merge with it, not its top edge
 	from_x int
 	from_y int
 }
@@ -292,11 +293,10 @@ fn test_step() {
 				pause = 700
 			}
 		}
-		'drag' {
+		'drag', 'merge' {
 			from, to := rest.all_before('->').trim_space(), rest.all_after('->').trim_space()
 			mut x, mut y, mut x2, mut y2 := 0, 0, 0, 0
-			if C.search_part(app.window, cs(from), &x, &y) == 0
-				|| C.search_part(app.window, cs(to), &x2, &y2) == 0 {
+			if !part_at(from, &x, &y) || !part_at(to, &x2, &y2) {
 				judge(line, false, 'nothing shown as "${from}" or "${to}"')
 			} else {
 				// Press and move a little to start the drag; where the target is is read once
@@ -312,6 +312,7 @@ fn test_step() {
 					t.queue << Input{0, 0, x, y - 6 * i, mask, 0}
 				}
 				t.drag, t.from_x, t.from_y = to, x, y - 24
+				t.merge = verb == 'merge'
 				C.g_timeout_add(500, on_test_drag, unsafe { nil })
 				pause = 1500
 			}
@@ -437,12 +438,32 @@ fn test_expect(line string, what string, want string, id u64) {
 			ok, got = t.url == settings_url, t.url
 		}
 		'split' {
-			got = if s.split_l != 0 { 'on' } else { 'off' }
+			n := s.shown().len
+			got = if n < 2 { '0' } else { n.str() }
+			ok = got == want || (want == 'on' && n > 1) || (want == 'off' && n < 2)
+		}
+		// Where a split's lines are, as parts of the whole.
+		'lines' {
+			side := C.gtk_widget_get_parent(app.quarters[1] or { unsafe { nil } })
+			x := f64(C.gtk_paned_get_position(app.split_paned)) / C.gtk_widget_get_allocated_width(app.split_paned)
+			y := f64(C.gtk_paned_get_position(side)) / C.gtk_widget_get_allocated_height(side)
+			got = '${x:.2f} ${y:.2f}'
+			wants := want.fields().map(it.f64())
+			ok = wants.len == 2 && math.abs(x - wants[0]) < 0.06 && math.abs(y - wants[1]) < 0.06
+		}
+		'inspector' {
+			v := view_of(active_id())
+			open := v != unsafe { nil } && C.webkit_web_inspector_get_web_view(C.webkit_web_view_get_inspector(v)) != unsafe { nil }
+			got = if open { 'open' } else { 'closed' }
 			ok = got == want
 		}
 		'ext' {
 			ok = app.exts.any(it.info.id == want && it.info.enabled)
 			got = app.exts.map(it.info.name).join(', ')
+		}
+		'noext' {
+			ok = !app.exts.any(it.info.id == want)
+			got = want
 		}
 		'read' {
 			r := t.read
@@ -456,6 +477,10 @@ fn test_expect(line string, what string, want string, id u64) {
 		'part' {
 			mut x, mut y := 0, 0
 			ok = C.search_part(app.window, cs(want), &x, &y) != 0
+		}
+		'nopart' {
+			mut x, mut y := 0, 0
+			ok = C.search_part(app.window, cs(want), &x, &y) == 0
 		}
 		'setting' {
 			key, value := want.all_before(' '), if want.contains(' ') {
@@ -564,10 +589,12 @@ fn on_test_drag(_ voidptr) int {
 	}
 	mut x, mut y := 0, 0
 	mask := button_mask(1)
-	if C.search_part(app.window, cs(t.drag), &x, &y) == 0 {
+	if !part_at(t.drag, &x, &y) {
 		x, y = t.from_x, t.from_y
 		test_log('FAIL drag: "${t.drag}" went away during the drag')
 		t.failed++
+	} else if t.drag.starts_with('row ') && !t.merge {
+		y -= 11
 	}
 	for i in 1 .. 9 {
 		t.queue << Input{0, 0, t.from_x + (x - t.from_x) * i / 8, t.from_y + (y - t.from_y) * i / 8, mask, 0}
@@ -575,6 +602,25 @@ fn on_test_drag(_ voidptr) int {
 	t.queue << Input{2, 1, x, y, mask, 0}
 	C.g_timeout_add(40, on_test_input, unsafe { nil })
 	return 0
+}
+
+// Where a part is on the screen. A split's lines are not widgets: found from where they stand.
+fn part_at(name string, x &int, y &int) bool {
+	if name !in ['split-x', 'split-y'] {
+		return C.search_part(app.window, cs(name), x, y) != 0
+	}
+	if cur().shown().len < 2 || C.search_part(app.window, c'pane 1', x, y) == 0 {
+		return false
+	}
+	p := app.quarters[1]
+	unsafe {
+		if name == 'split-x' {
+			*x += C.gtk_widget_get_allocated_width(p) / 2 + 3
+		} else {
+			*y += C.gtk_widget_get_allocated_height(p) / 2 + 3
+		}
+	}
+	return true
 }
 
 fn test_finish() {

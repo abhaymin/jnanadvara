@@ -36,7 +36,7 @@ fn test_files_read_as_search_rs_writes_them() {
 // SPEC's two examples, as written there, and an older file without the new fields.
 fn test_new_fields_read_and_round_trip() {
 	set := json2.decode[Settings]('{"engine":"google","custom_engine":"","theme":"system","layout":"side",
-  "folded":false,"side_width":232,"shield":true,"shield_paused":[],"split_view":false,
+  "folded":false,"side_width":232,"shield":true,"shield_paused":[],"language":"",
   "keep_awake":false,"awake_sites":[],"dusk":false,"dusk_off":[],"wall":"none",
   "wall_value":"","sleep_minutes":30,"glass":true,"glass_clear":0.5,
   "keywords":[{"keyword":"yt","template":"https://www.youtube.com/results?search_query=%s"}],

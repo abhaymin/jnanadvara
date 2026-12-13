@@ -27,6 +27,56 @@ fn normalize(mut s Space) {
 	}
 	s.tabs = out
 	s.groups = s.groups.filter(it.id in seen)
+	// A closed or pinned tab leaves its split, and one page alone is no split.
+	open := s.tabs.filter(!it.pinned).map(it.id)
+	s.splits = s.splits.map(it.filter(it in open)).filter(it.len > 1)
+}
+
+// Which split a tab is in, -1 when none.
+fn (s &Space) split_at(id u64) int {
+	for i, tabs in s.splits {
+		if id in tabs {
+			return i
+		}
+	}
+	return -1
+}
+
+// The tabs on screen: the one in front, or all of its split.
+fn (s &Space) shown() []u64 {
+	i := s.split_at(s.active)
+	return if i >= 0 { s.splits[i] } else { [s.active] }
+}
+
+// `id` joins the split `with` is in, or starts one with it; false when that split is full.
+fn join_split(mut s Space, id u64, with u64) bool {
+	at := s.split_at(with)
+	if id == with || (at >= 0 && id in s.splits[at]) {
+		return true
+	}
+	if at >= 0 && s.splits[at].len >= 4 {
+		return false
+	}
+	// In the column it stands right after the tab it joined.
+	i := index_of(s, with)
+	s.tabs[i].pinned = false
+	mut after := u64(0)
+	for t in s.tabs[i + 1..] {
+		if t.id != id {
+			after = t.id
+			break
+		}
+	}
+	for j in 0 .. s.splits.len {
+		s.splits[j] = s.splits[j].filter(it != id)
+	}
+	if at >= 0 {
+		s.splits[at] << id
+	} else {
+		s.splits << [with, id]
+	}
+	place(mut s, id, after, false, s.tabs[i].group)
+	return true
 }
 
 fn index_of(s &Space, id u64) int {
@@ -91,6 +141,15 @@ fn drop_on_row(mut s Space, id u64, row u64) {
 	}
 }
 
+// Under a row: after it, in that row's group or in none.
+fn drop_after_row(mut s Space, id u64, row u64) {
+	at := index_of(s, row)
+	if at >= 0 && id != row {
+		rest := s.tabs[at + 1..].filter(it.id != id)
+		place(mut s, id, if rest.len > 0 { rest[0].id } else { u64(0) }, false, s.tabs[at].group)
+	}
+}
+
 // On a group's heading: into the group, at its end.
 fn drop_on_heading(mut s Space, id u64, g int) {
 	if s.tabs.any(it.group == g) {
@@ -116,7 +175,7 @@ fn new_group(mut s Space, id u64, g int) bool {
 	}
 	s.groups << Group{
 		id:   g
-		name: 'Group ${s.groups.len + 1}'
+		name: fill('Group {n}', {'n': (s.groups.len + 1).str()})
 	}
 	place(mut s, id, id, false, g)
 	return true
@@ -259,7 +318,7 @@ fn toggle_group(g int) {
 }
 
 fn menu_item(menu voidptr, text string, act string, g int) {
-	item := C.gtk_menu_item_new_with_label(cs(text))
+	item := C.gtk_menu_item_new_with_label(cs(tr(text)))
 	set_group(item, g)
 	set_str(item, c'act', act)
 	connect(item, 'activate', on_group_item, unsafe { nil })
@@ -285,7 +344,7 @@ fn group_menu(g int, ev voidptr) {
 	menu_item(menu, if grp.collapsed { 'Expand Group' } else { 'Collapse Group' }, 'fold', g)
 	colours := C.gtk_menu_new()
 	for n, name in colour_names {
-		item := C.gtk_check_menu_item_new_with_label(cs(name))
+		item := C.gtk_check_menu_item_new_with_label(cs(tr(name)))
 		C.gtk_check_menu_item_set_draw_as_radio(item, 1)
 		// Set before it is wired: setting it emits activate.
 		C.gtk_check_menu_item_set_active(item, gb(n == grp.colour))
@@ -294,7 +353,7 @@ fn group_menu(g int, ev voidptr) {
 		connect(item, 'activate', on_group_item, unsafe { nil })
 		C.gtk_menu_shell_append(colours, item)
 	}
-	colour := C.gtk_menu_item_new_with_label(c'Colour')
+	colour := C.gtk_menu_item_new_with_label(cs(tr('Colour')))
 	C.gtk_menu_item_set_submenu(colour, colours)
 	C.gtk_menu_shell_append(menu, colour)
 	separator(menu)
@@ -442,6 +501,43 @@ fn drop_site(w voidptr, kind string, at u64) {
 	set_str(w, c'drop', kind)
 	C.g_object_set_data(w, c'at', ptr(at))
 	connect(w, 'drag-drop', on_drop, unsafe { nil })
+	if kind == 'row' {
+		connect(w, 'drag-motion', on_row_motion, unsafe { nil })
+		connect(w, 'drag-leave', on_row_leave, unsafe { nil })
+	}
+}
+
+// On a tab, the middle half merges with it and the edges move: 'merge', 'row' (before) or 'after'.
+fn row_drop(w voidptr, x int, y int) string {
+	chip := app.settings.layout == 'top'
+	at, all := if chip { x, C.gtk_widget_get_allocated_width(w) } else { y, C.gtk_widget_get_allocated_height(w) }
+	if at < all / 4 {
+		return 'row'
+	}
+	if at >= all - all / 4 {
+		return 'after'
+	}
+	return if may_merge(app.dragging, num(C.g_object_get_data(w, c'at'))) { 'merge' } else { 'row' }
+}
+
+fn may_merge(id u64, with u64) bool {
+	s := cur()
+	a, b := tab(id) or { return false }, tab(with) or { return false }
+	at := s.split_at(with)
+	return id != with && a.url != settings_url && b.url != settings_url
+		&& (at < 0 || (s.splits[at].len < 4 && id !in s.splits[at]))
+}
+
+fn on_row_motion(w voidptr, _ voidptr, x int, y int, _ u32, _ voidptr) int {
+	kind := row_drop(w, x, y)
+	set_class(w, 'merge', kind == 'merge')
+	set_class(w, 'after', kind == 'after')
+	return 0
+}
+
+fn on_row_leave(w voidptr, _ voidptr, _ u32, _ voidptr) {
+	set_class(w, 'merge', false)
+	set_class(w, 'after', false)
 }
 
 fn on_drag_begin(w voidptr, _ voidptr, _ voidptr) {
@@ -456,14 +552,19 @@ fn drag_started(id u64) {
 	}
 }
 
-fn on_drop(w voidptr, ctx voidptr, _ int, _ int, time u32, _ voidptr) int {
-	app.drop = Drop{get_str(w, c'drop'), num(C.g_object_get_data(w, c'at'))}
+fn on_drop(w voidptr, ctx voidptr, x int, y int, time u32, _ voidptr) int {
+	mut kind := get_str(w, c'drop')
+	if kind == 'row' {
+		kind = row_drop(w, x, y)
+	}
+	app.drop = Drop{kind, num(C.g_object_get_data(w, c'at'))}
 	C.gtk_drag_finish(ctx, 1, 0, time)
 	return 1
 }
 
 // The carried widget may go only once GTK is done with it.
-fn on_drag_end(_ voidptr, _ voidptr, _ voidptr) {
+fn on_drag_end(w voidptr, _ voidptr, _ voidptr) {
+	C.search_let_go(w)
 	C.gtk_widget_hide(app.pin_drop)
 	C.g_idle_add(on_drag_settled, unsafe { nil })
 }
@@ -478,10 +579,15 @@ fn drag_settled() {
 	d := app.drop
 	app.dragging = 0
 	app.drop = Drop{}
+	if id != 0 && d.kind == 'merge' {
+		merge_tabs(id, d.at)
+		return
+	}
 	if id != 0 && d.kind != '' {
 		mut s := cur()
 		match d.kind {
 			'row' { drop_on_row(mut s, id, d.at) }
+			'after' { drop_after_row(mut s, id, d.at) }
 			'head' { drop_on_heading(mut s, id, int(d.at)) }
 			'pin' { drop_on_pin(mut s, id, d.at) }
 			'pins' { drop_on_pin(mut s, id, 0) }

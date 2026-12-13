@@ -40,7 +40,7 @@ fn on_compiled(store voidptr, res voidptr, _ voidptr) {
 	filter := C.webkit_user_content_filter_store_save_finish(store, res, &err)
 	if filter == unsafe { nil } {
 		why := if err == unsafe { nil } { 'unknown' } else { vstr(err.message) }
-		show_note("The ad blocker couldn't start: ${why}")
+		show_note(fill("The ad blocker couldn't start: {why}", {'why': why}))
 		if err != unsafe { nil } {
 			C.g_error_free(err)
 		}
@@ -120,6 +120,7 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	connect(v, 'decide-policy', on_decide_policy, ptr(id))
 	watch_find(v)
 	connect(v, 'draw', on_view_draw, unsafe { nil })
+	connect(v, 'focus-in-event', on_view_focus, ptr(id))
 	// A press on the page puts away what floats over it (an extension's popup), as in Chrome.
 	connect(v, 'button-press-event', on_view_press, unsafe { nil })
 	connect(v, 'enter-fullscreen', on_enter_fullscreen, unsafe { nil })
@@ -133,7 +134,7 @@ fn on_title(v voidptr, _ voidptr, data voidptr) {
 	mut t := tab(id) or { return }
 	t.title = title
 	if active_id() == id {
-		C.gtk_window_set_title(app.window, cs('${if title == '' { 'New tab' } else { title }} — Jñānadvāra'))
+		C.gtk_window_set_title(app.window, cs('${if title == '' { tr('New tab') } else { title }} — Jñānadvāra'))
 	}
 	render()
 	save_soon()
@@ -403,7 +404,7 @@ struct VeilSaid {
 fn on_veil(_ voidptr, result voidptr, data voidptr) {
 	m := json2.decode[VeilSaid](said(result)) or { return }
 	if m.trouble != '' {
-		show_note("Couldn't hide that: ${m.trouble}")
+		show_note(fill("Couldn't hide that: {why}", {'why': m.trouble}))
 		return
 	}
 	if m.off {
@@ -423,7 +424,7 @@ fn on_veil(_ voidptr, result voidptr, data voidptr) {
 	app.hidden[h] = list
 	sheets_all()
 	save_soon()
-	show_note('Hidden “${m.label}”. Ctrl+Shift+U shows what is hidden here.')
+	show_note(fill('Hidden “{what}”. {keys} shows what is hidden here.', {'what': m.label, 'keys': 'Ctrl+Shift+U'}))
 }
 
 fn on_forms(_ voidptr, result voidptr, data voidptr) {
@@ -532,7 +533,7 @@ fn translate_lang() string {
 	return if app.settings.translate_to != '' {
 		app.settings.translate_to
 	} else {
-		desktop_lang(os.getenv('LANG'))
+		system_lang()
 	}
 }
 
@@ -687,7 +688,7 @@ fn sleep_idle() {
 	at := now()
 	mut live := []u64{}
 	for s in app.spaces {
-		live << [s.active, s.split_l, s.split_r]
+		live << s.shown()
 	}
 	for mut s in app.spaces {
 		for mut t in s.tabs {
@@ -740,7 +741,7 @@ fn paint_wall() {
 	paint := wall_paint()
 	t := tab(cur().active) or { &Tab{} }
 	behind := paint != '' && app.settings.wall_behind && !app.settings.glass
-		&& cur().split_l == 0 && t.url == ''
+		&& cur().shown().len == 1 && t.url == ''
 	css := if paint == '' {
 		''
 	} else if behind {
@@ -777,7 +778,7 @@ fn paint_tiles() {
 	if app.tile_adding {
 		e := C.gtk_entry_new()
 		add_class(e, 'tileadd')
-		C.gtk_entry_set_placeholder_text(e, c'Address')
+		C.gtk_entry_set_placeholder_text(e, cs(tr('Address')))
 		// A tile's width: the grid makes every tile as wide as its widest.
 		C.gtk_entry_set_width_chars(e, 4)
 		connect(e, 'activate', on_tile_add, unsafe { nil })
@@ -790,7 +791,7 @@ fn paint_tiles() {
 	}
 	plus := icon_button('plus', 18, 'tile')
 	add_class(plus, 'plus')
-	C.gtk_widget_set_tooltip_text(plus, c'Add a site')
+	C.gtk_widget_set_tooltip_text(plus, cs(tr('Add a site')))
 	connect(plus, 'clicked', on_tile_plus, unsafe { nil })
 	C.gtk_container_add(app.tiles, plus)
 	reveal(app.tiles)
@@ -832,7 +833,7 @@ fn tile(m Bookmark) voidptr {
 	x := icon_button('close', 8, 'tilex')
 	C.gtk_widget_set_halign(x, C.GTK_ALIGN_END)
 	C.gtk_widget_set_valign(x, C.GTK_ALIGN_START)
-	C.gtk_widget_set_tooltip_text(x, c'Remove from Home')
+	C.gtk_widget_set_tooltip_text(x, cs(tr('Remove from Home')))
 	set_str(x, c'url', m.url)
 	connect(x, 'clicked', on_tile_x, unsafe { nil })
 	o := C.gtk_overlay_new()
@@ -881,7 +882,7 @@ fn on_tile_add(e voidptr, _ voidptr) {
 	if url := address(entry_text(e)) {
 		home_tile(url, site_name(url))
 	} else {
-		show_note('That isn’t an address')
+		show_note("That isn't a website's address.")
 	}
 	C.g_idle_add(on_tile_add_end, unsafe { nil })
 }
@@ -925,7 +926,7 @@ fn home_tile(url string, title string) bool {
 // Tab menu › Add to Home Tiles.
 fn add_tile(id u64) {
 	t := tab(id) or { return }
-	show_note(if home_tile(t.url, t.title) { 'Added to Home tiles' } else { 'Already a Home tile' })
+	show_note(if home_tile(t.url, t.title) { 'Bookmarked' } else { 'That site is a tile already.' })
 }
 
 // A tile dropped on another takes its place, in bookmarks.json's order too.
@@ -1063,11 +1064,11 @@ fn watch_find(v voidptr) {
 }
 
 fn on_counted(_ voidptr, n u32, _ voidptr) {
-	C.gtk_label_set_text(app.find_count, cs(if n == 1 { '1 match' } else { '${n} matches' }))
+	C.gtk_label_set_text(app.find_count, cs(n.str()))
 }
 
 fn on_not_found(_ voidptr, _ voidptr) {
-	C.gtk_label_set_text(app.find_count, c'Not found')
+	C.gtk_label_set_text(app.find_count, cs(tr('Not found')))
 }
 
 // ---- the site's switches, under the field ----
@@ -1084,7 +1085,7 @@ fn site_switches() {
 	s := app.settings
 	hidden := (app.hidden[h] or { []Hidden{} }).len
 	marked := app.bookmarks.any(it.url == t.url)
-	head := label('${h.trim_string_left('www.')}${if t.private { ' · private tab' } else { '' }}')
+	head := label('${h.trim_string_left('www.')}${if t.private { ' · ' + tr('private tab') } else { '' }}')
 	pack(app.site, head, false, 2)
 	switch_row('Block ads and trackers', s.shield && !paused(s.shield_paused, h), 'shield')
 	if s.dusk {
@@ -1100,17 +1101,17 @@ fn site_switches() {
 	reader := flat_button('Reading mode')
 	connect(reader, 'clicked', on_site_read, unsafe { nil })
 	pack(line, reader, false, 0)
-	hide := flat_button(if hidden > 0 { 'Hidden here: ${hidden}' } else { 'Hide something' })
+	hide := flat_button(if hidden > 0 { fill('Hidden here: {n}', {'n': hidden.str()}) } else { 'Hide something' })
 	connect(hide, 'clicked', on_site_hide, ptr(u64(hidden)))
 	pack(line, hide, false, 0)
 	if t.url.starts_with('http://') || t.url.starts_with('https://') {
-		tr := flat_button(if showing_translation(t) {
+		translate := flat_button(if showing_translation(t) {
 			'Show Original'
 		} else {
 			'Translate Page (Google)'
 		})
-		connect(tr, 'clicked', on_site_translate, unsafe { nil })
-		pack(line, tr, false, 0)
+		connect(translate, 'clicked', on_site_translate, unsafe { nil })
+		pack(line, translate, false, 0)
 	}
 	pack(app.site, line, false, 4)
 	reveal(app.site)
@@ -1118,7 +1119,7 @@ fn site_switches() {
 
 fn switch_row(text string, on bool, key string) {
 	line := hbox(8)
-	pack(line, label(text), true, 0)
+	pack(line, label(tr(text)), true, 0)
 	s := C.gtk_switch_new()
 	C.gtk_switch_set_active(s, gb(on))
 	C.gtk_widget_set_can_focus(s, 0)
@@ -1165,9 +1166,9 @@ fn on_site_bookmark(b voidptr, _ voidptr) {
 	toggle_bookmark(active_id())
 	t := tab(active_id()) or { return }
 	C.gtk_button_set_label(b, if app.bookmarks.any(it.url == t.url) {
-		c'Bookmarked'
+		cs(tr('Bookmarked'))
 	} else {
-		c'Bookmark'
+		cs(tr('Bookmark'))
 	})
 }
 

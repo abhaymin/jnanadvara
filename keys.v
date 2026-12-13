@@ -20,6 +20,8 @@ fn press(ev &C.GdkEventKey) bool {
 	}
 	if kv == u32(C.GDK_KEY_F5) {
 		reload_active()
+	} else if kv == u32(C.GDK_KEY_F12) {
+		inspect(active_id())
 	} else if kv == u32(C.GDK_KEY_F11) {
 		gw := C.gtk_widget_get_window(app.window)
 		if gw != unsafe { nil }
@@ -73,9 +75,7 @@ fn press(ev &C.GdkEventKey) bool {
 			`j` { open_panel('downloads') }
 			`g` { find_step(false) }
 			`i` {
-				if has_view {
-					C.webkit_web_inspector_show(C.webkit_web_view_get_inspector(v))
-				}
+				inspect(id)
 			}
 			`d` { dusk_here(id) }
 			`+`, `=` { zoom(0.1) }

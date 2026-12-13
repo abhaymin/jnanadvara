@@ -94,8 +94,9 @@ fn section_name(id string) string {
 fn setting_entries(s Settings, spaces string) []SettingEntry {
 	mut out := []SettingEntry{}
 	out << SettingEntry{'general', 'Search', 'Search engine', 'Where words typed in the field are searched', 'engine', true}
-	out << SettingEntry{'general', 'Search', 'Translate pages to', "Translate Page sends the page's address to Google", 'translate_to', true}
 	out << SettingEntry{'general', 'Search', 'Site keywords', 'Type a keyword and words, like “yt cats”, to search that site directly', 'keywords', true}
+	out << SettingEntry{'general', 'Language', 'Language', 'The language of menus, buttons and messages', 'language', true}
+	out << SettingEntry{'general', 'Language', 'Translate pages to', "Translate Page sends the page's address to Google", 'translate_to', true}
 	out << SettingEntry{'general', 'Links', 'Peek at links', 'Shift-click a link to see it in a card over the page', 'peek', false}
 
 	out << SettingEntry{'appearance', 'Window', 'Light or dark', 'System follows your desktop', 'theme', false}
@@ -116,20 +117,19 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'tabs', 'Tabs', 'Hide the New tab row', 'Open a new tab with the keyboard or the plus instead', 'hide_new_tab_row', false}
 	out << SettingEntry{'tabs', 'Tabs', 'Site tiles on a new tab', 'The sites in the Home folder of your bookmarks', 'tiles', false}
 	out << SettingEntry{'tabs', 'Tabs', "Show how far you've read", 'The tab in front fills as you scroll down its page', 'shows_reading', false}
-	out << SettingEntry{'tabs', 'Tabs', 'Split View', 'Two pages side by side (Ctrl+Alt+N)', 'split_view', false}
 
 	out << SettingEntry{'browsing', 'Memory', 'Put tabs to sleep after', 'A sleeping tab frees its memory and wakes when you open it', 'sleep_minutes', false}
 	out << SettingEntry{'browsing', 'Memory', 'Keep selected sites awake', 'Sites you mark under their address never sleep', 'keep_awake', false}
-	out << SettingEntry{'browsing', 'Spaces', "This space's name", 'Spaces: ${spaces}. Switch with Alt+1–9', 'space_name', true}
+	out << SettingEntry{'browsing', 'Spaces', "This space's name", fill('Spaces: {names}. Switch with {keys}', {'names': spaces, 'keys': 'Alt+1–9'}), 'space_name', true}
 
-	paused_on := if s.shield_paused.len == 0 { 'none' } else { s.shield_paused.join(', ') }
-	out << SettingEntry{'privacy', 'Blocking', 'Block ads and trackers', 'Paused on: ${paused_on}. Pause it for a site under its address (Ctrl+L)', 'shield', false}
+	paused_on := if s.shield_paused.len == 0 { tr('none') } else { s.shield_paused.join(', ') }
+	out << SettingEntry{'privacy', 'Blocking', 'Block ads and trackers', fill('Paused on: {sites}. Pause it for a site under its address ({keys})', {'sites': paused_on, 'keys': 'Ctrl+L'}), 'shield', false}
 	out << SettingEntry{'privacy', 'Data', 'Cookies and site data', 'Clearing signs you out of sites', 'clear_data', false}
 
 	out << SettingEntry{'passwords', '', 'Who keeps your passwords', 'Choose a password manager to have it save and fill sign-ins instead', 'passwords', true}
 	match s.passwords {
 		'extension' {
-			out << SettingEntry{'passwords', '', "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. Jñānadvāra won't offer to save or fill on its own. Pages already open pick this up when reloaded", 'pw_store', false}
+			out << SettingEntry{'passwords', '', "Add your manager's extension", fill("Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", {}), 'pw_store', false}
 		}
 		'app' {
 			own := !keeper_apps.any(it[0] == s.password_app)
@@ -148,21 +148,26 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
 		}
 	}
-	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', 'Choose an extension there, then Add to Jñānadvāra at the top of its page', 'open_store', false}
+	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', fill('Choose an extension there, then Add to {app} at the top of its page', {}), 'open_store', false}
 	out << SettingEntry{'extensions', 'Get extensions', 'Add by link', "Paste an extension's store link or its 32-letter id", 'ext_add', true}
 	out << SettingEntry{'extensions', 'Get extensions', 'Load from a folder', 'An unpacked extension you are making or were given', 'ext_load', true}
 	for e in app.exts {
-		from := if e.info.from_store { 'from the Chrome Web Store' } else { 'loaded from a folder' }
-		off := if e.info.enabled { '' } else { '. Turned off' }
-		out << SettingEntry{'extensions', 'Installed', e.info.name, 'Version ${e.info.version}, ${from}${off}', 'ext:${e.info.id}', false}
+		out << SettingEntry{'extensions', 'Installed', e.info.name, fill(match true {
+			e.info.from_store && e.info.enabled { 'Version {v}, from the Chrome Web Store' }
+			e.info.from_store { 'Version {v}, from the Chrome Web Store. Turned off' }
+			e.info.enabled { 'Version {v}, loaded from a folder' }
+			else { 'Version {v}, loaded from a folder. Turned off' }
+		}, {
+			'v': e.info.version
+		}), 'ext:${e.info.id}', false}
 	}
 	if app.exts.len == 0 {
-		out << SettingEntry{'extensions', 'Installed', 'No extensions yet', 'Open the store, choose one, then Add to Jñānadvāra at the top of its page', '', false}
+		out << SettingEntry{'extensions', 'Installed', 'No extensions yet', fill('Open the store, choose one, then Add to {app} at the top of its page', {}), '', false}
 	}
 	out << SettingEntry{'extensions', 'Good to know', 'What runs', "Content scripts, popups, background pages, storage, messages and tabs. A few of Chrome's APIs aren't here yet, so an extension that needs them may not work", '', false}
 
-	out << SettingEntry{'about', '', 'Jñānadvāra', '“The door of knowledge”: a quiet web browser. GTK draws the browser; WebKitGTK draws the pages.', '', false}
-	out << SettingEntry{'about', '', 'The idea', 'Jñānadvāra began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.', '', false}
+	out << SettingEntry{'about', '', 'Jñānadvāra', "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.", '', false}
+	out << SettingEntry{'about', '', 'The idea', fill('{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.', {}), '', false}
 	out << SettingEntry{'about', '', 'Your files', home(), '', false}
 	out << SettingEntry{'about', '', 'Credits', 'Reader script and ad-block rules come from Search by Office Commun, MIT licence.', '', false}
 	return out
@@ -173,11 +178,12 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 fn settings_shown(all []SettingEntry, section string, find string) (string, []SettingEntry) {
 	words := find.trim_space().to_lower()
 	if words == '' {
-		return section_name(section), all.filter(it.section == section)
+		return tr(section_name(section)), all.filter(it.section == section)
 	}
 	mut hits := []SettingEntry{}
 	for e in all {
-		if e.title.to_lower().contains(words) || e.desc.to_lower().contains(words) {
+		// In the language in use, or in English, which help and forums name settings by.
+		if [e.title, e.desc, tr(e.title), tr(e.desc)].any(it.to_lower().contains(words)) {
 			hits << SettingEntry{
 				...e
 				group: section_name(e.section)
@@ -185,9 +191,9 @@ fn settings_shown(all []SettingEntry, section string, find string) (string, []Se
 		}
 	}
 	return if hits.len == 0 {
-		'Nothing matches “${words}”'
+		fill('Nothing matches “{words}”', {'words': words})
 	} else {
-		'Settings matching “${words}”'
+		fill('Settings matching “{words}”', {'words': words})
 	}, hits
 }
 
@@ -203,7 +209,8 @@ fn settings_page() {
 	nav := vbox(2)
 	add_class(nav, 'setnav')
 	C.gtk_widget_set_size_request(nav, 216, -1)
-	name := label('Settings')
+	name := label('')
+	says(name, 'label', 'Settings')
 	add_class(name, 'setname')
 	pack(nav, name, false, 0)
 	// The box is the line around the icon and the entry; the entry has no frame of its own.
@@ -213,7 +220,7 @@ fn settings_page() {
 	add_class(glass, 'setglyph')
 	pack(find, glass, false, 0)
 	app.set_find = C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(app.set_find, c'Find a setting')
+	says(app.set_find, 'placeholder-text', 'Find a setting')
 	part_name(app.set_find, 'find-setting')
 	pack(find, app.set_find, true, 0)
 	pack(nav, find, false, 0)
@@ -276,16 +283,23 @@ fn settings_fill() {
 		return
 	}
 	find := entry_text(app.set_find)
+	// The control the keyboard is on is drawn again too: it keeps the focus.
+	on := C.gtk_window_get_focus(app.window)
+	held := if on != unsafe { nil } && on != app.set_find
+		&& C.gtk_widget_is_ancestor(on, app.set_page) != 0 {
+		vstr(C.gtk_widget_get_name(on)).clone()
+	} else {
+		''
+	}
 	clear(app.set_nav)
 	for sec in sections {
 		b := C.gtk_button_new()
 		add_class(b, 'section')
 		pointer(b)
 		set_class(b, 'on', find.trim_space() == '' && sec.id == app.set_section)
-		C.gtk_widget_set_can_focus(b, 0)
 		line := hbox(9)
 		pack(line, drawn(sec.glyph, 15), false, 0)
-		pack(line, label(sec.name), true, 0)
+		pack(line, label(tr(sec.name)), true, 0)
 		C.gtk_container_add(b, line)
 		if sec.gap {
 			C.gtk_widget_set_margin_top(b, 8)
@@ -304,7 +318,7 @@ fn settings_fill() {
 	add_class(head, 'sethead')
 	pack(app.set_body, head, false, 0)
 	if shown.len == 0 {
-		hint := label('Try another word, like “glass”, “keywords” or “sleep”.')
+		hint := label(tr('Try another word, like “glass”, “keywords” or “sleep”.'))
 		add_class(hint, 'sethint')
 		pack(app.set_body, hint, false, 0)
 	}
@@ -316,7 +330,7 @@ fn settings_fill() {
 			group = e.group
 			lot := vbox(6)
 			if group != '' {
-				g := label(group)
+				g := label(tr(group))
 				add_class(g, 'setgroup')
 				pack(lot, g, false, 0)
 			}
@@ -331,6 +345,12 @@ fn settings_fill() {
 		pack(box, last, false, 0)
 	}
 	C.gtk_widget_show_all(app.set_body)
+	if held != '' {
+		again := C.search_named(app.set_page, cs(held))
+		if again != unsafe { nil } {
+			C.gtk_widget_grab_focus(again)
+		}
+	}
 }
 
 fn wrapped(text string, css string) voidptr {
@@ -344,9 +364,9 @@ fn wrapped(text string, css string) voidptr {
 
 fn setting_row(e SettingEntry) voidptr {
 	words := vbox(2)
-	pack(words, wrapped(e.title, 'settitle'), false, 0)
+	pack(words, wrapped(if e.key.starts_with('ext:') { e.title } else { tr(e.title) }, 'settitle'), false, 0)
 	if e.desc != '' {
-		pack(words, wrapped(e.desc, 'setdesc'), false, 0)
+		pack(words, wrapped(tr(e.desc), 'setdesc'), false, 0)
 	}
 	row := if e.below { vbox(10) } else { hbox(12) }
 	add_class(row, 'setrow')
@@ -377,7 +397,6 @@ fn part_id(key string) string {
 		'side_hides' { 'set-hides' }
 		'hide_new_tab_row' { 'set-newtab' }
 		'shows_reading' { 'set-reading' }
-		'split_view' { 'set-split' }
 		'keep_awake' { 'set-awake' }
 		'peek', 'glass', 'dusk', 'tiles', 'shield' { 'set-${key}' }
 		'where' { 'layout' }
@@ -397,7 +416,6 @@ fn setting_on(key string) bool {
 		'side_hides' { s.side_hides }
 		'hide_new_tab_row' { s.hide_new_tab_row }
 		'tiles' { s.tiles }
-		'split_view' { s.split_view }
 		'shows_reading' { s.shows_reading }
 		'keep_awake' { s.keep_awake }
 		'shield' { s.shield }
@@ -420,16 +438,15 @@ fn setting_control(key string) voidptr {
 			b := vbox(8)
 			pack(b, picks(key, kinds, s.engine), false, 0)
 			if s.engine == 'custom' {
-				pack(b, setting_entry('custom_engine', s.custom_engine, 'Custom engine: kagi.com/search?q=%s'),
+				pack(b, setting_entry('custom_engine', s.custom_engine, fill('Custom engine: {example}', {'example': 'kagi.com/search?q=%s'})),
 					false, 0)
 			}
 			b
 		}
-		'translate_to' {
-			desk := desktop_lang(os.getenv('LANG'))
-			picks(key, [['', "This desktop's (${desk})"], ['en', 'English'], ['es', 'Spanish'],
-				['fr', 'French'], ['de', 'German'], ['hi', 'Hindi'], ['ja', 'Japanese'],
-				['zh-CN', 'Chinese']], s.translate_to)
+		'translate_to', 'language' {
+			mut tongues := [['', fill("This desktop's ({name})", {'name': lang_name(system_lang())})], ['en', 'English']]
+			tongues << langs.map([it.code, it.name])
+			picks(key, tongues, if key == 'language' { s.language } else { s.translate_to })
 		}
 		'keywords' {
 			keywords_box()
@@ -461,14 +478,14 @@ fn setting_control(key string) voidptr {
 			})
 		}
 		'sleep_minutes' {
-			picks(key, [['15', '15 min'], ['30', '30 min'], ['60', 'An hour'], ['0', 'Never']],
+			picks(key, [['15', fill('{n} min', {'n': '15'})], ['30', fill('{n} min', {'n': '30'})], ['60', 'An hour'], ['0', 'Never']],
 				s.sleep_minutes.str())
 		}
 		'space_name' {
 			setting_entry(key, cur().name, "This space's name")
 		}
 		'clear_data' {
-			act_button('Clear', on_clear_data)
+			act_button('Clear data', on_clear_data)
 		}
 		'passwords' {
 			picks(key, [['browser', 'This browser'], ['app', 'A password manager app'],
@@ -499,7 +516,7 @@ fn setting_control(key string) voidptr {
 			ext_entry_line('A store link or a 32-letter id', 'Add', on_ext_add)
 		}
 		'ext_load' {
-			ext_entry_line('The folder, like ~/my-extension', 'Load', on_ext_load)
+			ext_entry_line(fill('The folder, like {example}', {'example': '~/my-extension'}), 'Load', on_ext_load)
 		}
 		else {
 			sw := C.gtk_switch_new()
@@ -551,7 +568,7 @@ fn on_pw_path(_ voidptr, e voidptr) {
 fn setting_entry(key string, text string, hint string) voidptr {
 	e := C.gtk_entry_new()
 	C.gtk_entry_set_text(e, cs(text))
-	C.gtk_entry_set_placeholder_text(e, cs(hint))
+	C.gtk_entry_set_placeholder_text(e, cs(tr(hint)))
 	set_str(e, c'key', key)
 	connect(e, 'changed', on_setting_text, unsafe { nil })
 	return e
@@ -582,11 +599,8 @@ fn pick_of(b voidptr, key string, value string, on bool) voidptr {
 
 // One choice of a few, as chips in a row.
 fn picks(key string, options [][]string, now string) voidptr {
-	f := flow()
-	// A few stay on one line, as they do at a row's right; more wrap.
-	if options.len <= 4 {
-		C.gtk_flow_box_set_min_children_per_line(f, u32(options.len))
-	}
+	// Those at a row's right stay on one line, flush with the switches; under the words they wrap.
+	f := if key in ['theme', 'glass_clear', 'wall_strength', 'sleep_minutes'] { hbox(4) } else { flow() }
 	for o in options {
 		c := flat_button(o[1])
 		add_class(c, 'pick')
@@ -608,10 +622,9 @@ fn shots(key string, options [][]string, now string) voidptr {
 	for o in options {
 		b := C.gtk_button_new()
 		add_class(b, 'shot')
-		C.gtk_widget_set_can_focus(b, 0)
 		inner := vbox(5)
 		pack(inner, shot_of(o[0]), false, 0)
-		name := C.gtk_label_new(cs(o[1]))
+		name := C.gtk_label_new(cs(tr(o[1])))
 		add_class(name, 'shotname')
 		pack(inner, name, false, 0)
 		C.gtk_container_add(b, inner)
@@ -624,6 +637,7 @@ fn shots(key string, options [][]string, now string) voidptr {
 fn shot_of(kind string) voidptr {
 	f := if kind == 'top' { vbox(4) } else { hbox(if kind == 'edge' { 0 } else { 4 }) }
 	add_class(f, 'shotframe')
+	C.gtk_widget_set_direction(f, C.GTK_TEXT_DIR_LTR) // a picture of real sides
 	bar := vbox(0)
 	add_class(bar, 'bar')
 	page := vbox(0)
@@ -667,7 +681,7 @@ fn wall_box() voidptr {
 		for i, w in swatches {
 			c := C.gtk_button_new()
 			add_class(c, 'swatch', 's${i}')
-			C.gtk_widget_set_tooltip_text(c, cs('${w[1]} ${w[0]}'))
+			C.gtk_widget_set_tooltip_text(c, cs('${tr(w[1])} ${w[0]}'))
 			C.gtk_container_add(f, pick_of(c, 'wall_value', w[0], chosen == w[0].to_lower()))
 		}
 		pack(b, f, false, 0)
@@ -688,10 +702,12 @@ fn keywords_box() voidptr {
 	line := hbox(6)
 	C.gtk_widget_set_margin_top(line, 6)
 	app.keyword_word = C.gtk_entry_new()
+	C.gtk_widget_set_direction(app.keyword_word, C.GTK_TEXT_DIR_LTR)
 	C.gtk_entry_set_placeholder_text(app.keyword_word, c'yt')
 	C.gtk_entry_set_width_chars(app.keyword_word, 6)
 	pack(line, app.keyword_word, false, 0)
 	app.keyword_where = C.gtk_entry_new()
+	C.gtk_widget_set_direction(app.keyword_where, C.GTK_TEXT_DIR_LTR)
 	C.gtk_entry_set_placeholder_text(app.keyword_where, c'youtube.com/results?search_query=%s')
 	pack(line, app.keyword_where, true, 0)
 	pack(line, act_button('Add', on_keyword_add), false, 0)

@@ -73,7 +73,7 @@ fn C.g_list_free(l &C.GList)
 fn C.g_timeout_add(ms u32, f voidptr, data voidptr) u32
 fn C.g_timeout_add_seconds(s u32, f voidptr, data voidptr) u32
 fn C.g_idle_add(f voidptr, data voidptr) u32
-fn C.read(fd int, buf voidptr, n usize) isize
+fn C.read(fd int, buf voidptr, n u64) i64
 fn C.close(fd int) int
 fn C.gtk_label_get_text(l voidptr) &char
 fn C.g_bytes_new(data voidptr, len uint) voidptr
@@ -164,6 +164,7 @@ fn C.gtk_widget_set_visible(w voidptr, on int)
 fn C.gtk_widget_set_no_show_all(w voidptr, on int)
 fn C.gtk_widget_grab_focus(w voidptr)
 fn C.gtk_widget_set_can_focus(w voidptr, on int)
+fn C.gtk_widget_set_focus_on_click(w voidptr, on int)
 fn C.gtk_widget_set_tooltip_text(w voidptr, t &char)
 fn C.gtk_widget_set_size_request(w voidptr, x int, y int)
 fn C.gtk_widget_set_halign(w voidptr, a int)
@@ -240,6 +241,14 @@ fn C.gtk_list_box_select_row(l voidptr, r voidptr)
 fn C.gtk_list_box_unselect_all(l voidptr)
 fn C.gtk_scrolled_window_new(h voidptr, v voidptr) voidptr
 fn C.gtk_scrolled_window_set_policy(s voidptr, h int, v int)
+fn C.g_object_set(w voidptr, prop &char, v &char, end voidptr)
+fn C.g_get_language_names() &&char
+fn C.gtk_widget_set_default_direction(d int)
+fn C.gtk_gesture_multi_press_new(w voidptr) voidptr
+fn C.gtk_event_controller_set_propagation_phase(c voidptr, phase int)
+fn C.gtk_gesture_single_set_button(g voidptr, button u32)
+fn C.gtk_window_set_focus_visible(w voidptr, on int)
+fn C.gtk_widget_set_direction(w voidptr, d int)
 fn C.gtk_paned_new(orientation int) voidptr
 fn C.gtk_paned_pack1(p voidptr, w voidptr, resize int, shrink int)
 fn C.gtk_paned_pack2(p voidptr, w voidptr, resize int, shrink int)
@@ -345,6 +354,10 @@ fn C.webkit_web_view_is_playing_audio(v voidptr) int
 fn C.webkit_web_view_get_find_controller(v voidptr) voidptr
 fn C.webkit_web_view_get_inspector(v voidptr) voidptr
 fn C.webkit_web_inspector_show(i voidptr)
+fn C.webkit_web_inspector_close(i voidptr)
+fn C.webkit_web_inspector_get_web_view(i voidptr) voidptr
+fn C.gtk_widget_translate_coordinates(a voidptr, b voidptr, x int, y int, to_x &int, to_y &int) int
+fn C.g_object_bind_property(a voidptr, p &char, b voidptr, q &char, flags int) voidptr
 fn C.webkit_web_view_evaluate_javascript(v voidptr, script &char, len int, world voidptr, source voidptr, cancel voidptr, callback voidptr, data voidptr)
 fn C.webkit_web_view_evaluate_javascript_finish(v voidptr, res voidptr, err voidptr) voidptr
 fn C.webkit_response_policy_decision_is_mime_type_supported(d voidptr) int
@@ -377,8 +390,11 @@ fn C.search_ext_context(data &char, cache &char) voidptr
 fn C.search_draw(w voidptr, cr voidptr)
 fn C.search_prefers_dark() int
 fn C.search_set_prefers_dark(dark int)
+fn C.search_named(top voidptr, name &char) voidptr
+fn C.gtk_widget_get_name(w voidptr) &char
 fn C.search_part(top voidptr, name &char, x &int, y &int) int
 fn C.search_pointer(window voidptr, kind int, button int, x int, y int, state u32)
+fn C.search_let_go(w voidptr)
 fn C.search_key(window voidptr, keyval u32, state u32)
 fn C.gtk_widget_set_name(w voidptr, name &char)
 fn C.gdk_keyval_from_name(name &char) u32
@@ -517,7 +533,7 @@ fn icon_button(name string, size int, css string) voidptr {
 }
 
 fn flat_button(text string) voidptr {
-	b := C.gtk_button_new_with_label(cs(text))
+	b := C.gtk_button_new_with_label(cs(tr(text)))
 	add_class(b, 'flat')
 	return b
 }

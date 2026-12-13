@@ -14,7 +14,7 @@ fn on_close_panel(_ voidptr, _ voidptr) {
 
 fn panel_head(title string) {
 	line := hbox(6)
-	l := label(title)
+	l := label(tr(title))
 	add_class(l, 'head')
 	pack(line, l, true, 0)
 	x := icon_button('close', 14, 'peekx')
@@ -26,7 +26,7 @@ fn panel_head(title string) {
 // A searchable list; fill_list draws its rows for what is typed.
 fn panel_list(hint string) {
 	entry := C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(entry, cs(hint))
+	C.gtk_entry_set_placeholder_text(entry, cs(tr(hint)))
 	pack(app.panel, entry, false, 0)
 	lb := C.gtk_list_box_new()
 	add_class(lb, 'list')
@@ -110,13 +110,13 @@ fn ago(at u64) string {
 	t := now()
 	s := if t > at { t - at } else { 0 }
 	return if s < 60 {
-		'just now'
+		tr('just now')
 	} else if s < 3600 {
-		'${s / 60} min ago'
+		fill('{n} min ago', {'n': (s / 60).str()})
 	} else if s < 86400 {
-		'${s / 3600} h ago'
+		fill('{n} h ago', {'n': (s / 3600).str()})
 	} else {
-		'${s / 86400} days ago'
+		fill('{n} days ago', {'n': (s / 86400).str()})
 	}
 }
 
@@ -171,7 +171,7 @@ fn bookmarks_panel() {
 		if marks.len == 0 {
 			continue
 		}
-		b := flat_button('Bring in from ${name} (${marks.len})')
+		b := flat_button(fill('Bring in from {name} ({n})', {'name': name, 'n': marks.len.str()}))
 		set_str(b, c'name', name)
 		connect(b, 'clicked', on_import, unsafe { nil })
 		pack(imports, b, false, 0)
@@ -181,7 +181,7 @@ fn bookmarks_panel() {
 
 fn fill_bookmarks(text string) {
 	for m in app.bookmarks.filter(matches(text, '${it.title} ${it.url} ${it.folder}')) {
-		del := C.gtk_button_new_with_label(c'Delete')
+		del := C.gtk_button_new_with_label(cs(tr('Delete')))
 		sub := if m.folder == '' { bare(m.url) } else { '${m.folder} · ${bare(m.url)}' }
 		r := list_line(if m.title == '' { m.url } else { m.title }, sub, [del])
 		set_str(r, c'url', m.url)
@@ -213,7 +213,7 @@ fn on_import(b voidptr, _ voidptr) {
 	}
 	save_soon()
 	close_panel()
-	show_note('Brought in ${added} bookmarks from ${name}')
+	show_note(fill('Brought in {n} bookmarks from {name}', {'n': added.str(), 'name': name}))
 }
 
 fn toggle_bookmark(id u64) {
@@ -241,8 +241,8 @@ fn downloads_panel() {
 
 fn fill_downloads(text string) {
 	for d in app.downloads.reverse().filter(matches(text, it.path)) {
-		show := C.gtk_button_new_with_label(c'Show in Folder')
-		r := list_line(os.file_name(d.path), '${if d.done { 'Done' } else { 'Stopped' }} · ${host(d.url)}',
+		show := C.gtk_button_new_with_label(cs(tr('Show in Folder')))
+		r := list_line(os.file_name(d.path), '${tr(if d.done { 'Done' } else { 'Stopped' })} · ${host(d.url)}',
 			[show])
 		set_str(r, c'path', d.path)
 		set_str(show, c'path', os.dir(d.path))
@@ -261,7 +261,7 @@ fn launch(path string) {
 fn hidden_panel() {
 	h := host((tab(active_id()) or { &Tab{} }).url)
 	app.site_host = h
-	panel_head('Hidden on ${h.trim_string_left('www.')}')
+	panel_head(fill('Hidden on {site}', {'site': h.trim_string_left('www.')}))
 	panel_list('Search what is hidden')
 	all := flat_button('Show Everything Here')
 	C.gtk_widget_set_halign(all, C.GTK_ALIGN_START)
@@ -272,7 +272,7 @@ fn hidden_panel() {
 fn fill_hidden(text string) {
 	items := app.hidden[app.site_host] or { []Hidden{} }
 	for item in items.filter(matches(text, '${it.label} ${it.selector}')) {
-		show := C.gtk_button_new_with_label(c'Show')
+		show := C.gtk_button_new_with_label(cs(tr('Show')))
 		list_line(item.label, item.selector, [show])
 		set_str(show, c'selector', item.selector)
 		connect(show, 'clicked', on_show_hidden, unsafe { nil })
@@ -364,6 +364,9 @@ fn clear_id(clear f32) string {
 }
 
 fn settings_changed() {
+	if speak(app.settings.language) {
+		render()
+	}
 	apply_theme()
 	apply_layout()
 	tune_all()
@@ -384,7 +387,7 @@ fn set_setting(key string, v string) {
 		'wall' { app.settings.wall = v }
 		'wall_value' { app.settings.wall_value = v }
 		'layout' { app.settings.layout = v }
-		'split_view' { app.settings.split_view = on }
+		'language' { app.settings.language = v }
 		'shows_reading' { app.settings.shows_reading = on }
 		'keep_awake' { app.settings.keep_awake = on }
 		'sleep_minutes' { app.settings.sleep_minutes = if v.is_int() { v.u32() } else { 30 } }
@@ -494,97 +497,160 @@ fn close_find() {
 	}
 }
 
-// ---- split view ----
+// ---- splits: two to four tabs of a space shown together ----
 
+// The shortcut: this page beside the next tab (a new one when there is none), or a split taken apart.
 fn split_view() {
-	if !app.settings.split_view {
-		show_note('Turn on Split View in Settings › Tabs')
-		return
-	}
 	mut s := cur()
-	if s.split_l != 0 {
-		// Tabs › Separate Split Tabs: both stay open, apart.
-		l := s.split_l
-		s.split_l = 0
-		s.split_r = 0
-		unsplit_stage()
-		show_tab(l)
-		return
-	}
-	// Settings has no page to stand in a half.
-	ids := s.tabs.filter(!it.pinned && it.url != settings_url).map(it.id)
 	here := s.active
-	if is_settings(here) {
-		show_note("Settings can't be split")
+	at := s.split_at(here)
+	if at >= 0 {
+		s.splits.delete(at)
+		unsplit_stage()
+		show_tab(here)
 		return
 	}
+	ids := s.tabs.filter(!it.pinned).map(it.id)
 	i := ids.index(here)
 	mut other := if i >= 0 && i + 1 < ids.len { ids[i + 1] } else { u64(0) }
-	if other == 0 {
+	if other == 0 || s.split_at(other) >= 0 || is_settings(other) {
 		other = new_tab('', false, here)
 	}
-	s.split_l = here
-	s.split_r = other
-	s.right = true
-	show_tab(other)
-	if (tab(other) or { return }).url == '' {
+	merge_tabs(other, here)
+}
+
+// Puts `id` on screen beside `with`, joining the split `with` is in: up to four pages.
+fn merge_tabs(id u64, with u64) {
+	si := space_of(with)
+	if si < 0 || si != space_of(id) {
+		return
+	}
+	// Settings has no page to stand in a split.
+	if is_settings(id) || is_settings(with) {
+		show_note(tr("Settings can't be split"))
+		render()
+		return
+	}
+	mut s := app.spaces[si]
+	if !join_split(mut s, id, with) {
+		show_note(tr('A split holds up to four pages'))
+		render()
+		return
+	}
+	show_tab(id)
+	if (tab(id) or { return }).url == '' {
 		field_open(.address)
 	}
 }
 
-// The two halves of a split, made the first time one is asked for: each a sheet for a
-// tab's page to stand in, a card of its own when the page is one.
+// One page out of its split; its tab stays open.
+fn take_out(id u64) {
+	mut s := cur()
+	for j in 0 .. s.splits.len {
+		s.splits[j] = s.splits[j].filter(it != id)
+	}
+	normalize(mut s)
+	unsplit_stage()
+	show_tab(s.active)
+}
+
+// The split's places, made the first time one is asked for: each a sheet for a tab's page to
+// stand in, a card of its own when the page is one. A third page goes under the second, a
+// fourth under the first; the two lines across move as one.
 fn paned() voidptr {
 	if app.split_paned == unsafe { nil } {
 		app.split_paned = C.gtk_paned_new(C.GTK_ORIENTATION_HORIZONTAL)
 		add_class(app.split_paned, 'split')
 		C.g_object_ref_sink(app.split_paned)
-		for first in [true, false] {
-			half := vbox(0)
-			add_class(half, 'sheet')
-			if first {
-				C.gtk_paned_pack1(app.split_paned, half, 1, 0)
-			} else {
-				C.gtk_paned_pack2(app.split_paned, half, 1, 0)
+		mut sides := []voidptr{}
+		mut q := []voidptr{}
+		for _ in 0 .. 2 {
+			side := C.gtk_paned_new(C.GTK_ORIENTATION_VERTICAL)
+			add_class(side, 'split')
+			for first in [true, false] {
+				sheet := vbox(0)
+				add_class(sheet, 'sheet')
+				if first {
+					C.gtk_paned_pack1(side, sheet, 1, 0)
+				} else {
+					C.gtk_paned_pack2(side, sheet, 1, 0)
+				}
+				q << sheet
 			}
+			sides << side
+		}
+		C.gtk_paned_pack1(app.split_paned, sides[0], 1, 0)
+		C.gtk_paned_pack2(app.split_paned, sides[1], 1, 0)
+		C.g_object_bind_property(sides[0], c'position', sides[1], c'position', C.G_BINDING_BIDIRECTIONAL)
+		app.quarters = [q[0], q[2], q[3], q[1]]
+		for i, sheet in app.quarters {
+			part_name(sheet, 'pane ${i + 1}')
 		}
 	}
 	return app.split_paned
 }
 
-fn show_split(l u64, r u64) {
-	// A blank tab in a split still needs a page to stand in its half.
-	lv := ensure_view(l)
-	rv := ensure_view(r)
-	if lv == unsafe { nil } || rv == unsafe { nil } {
+fn show_split(ids []u64) {
+	// A blank tab in a split still needs a page to stand in its place.
+	views := ids.map(ensure_view(it))
+	if views.any(it == unsafe { nil }) {
 		return
 	}
 	p := paned()
-	halves := children_of(p)
-	for i, v in [lv, rv] {
-		// Another space's split gives its pages back first.
-		for c in children_of(halves[i]) {
+	for i, sheet in app.quarters {
+		v := if i < views.len { views[i] } else { unsafe { nil } }
+		// Another split gives its pages back first.
+		for c in children_of(sheet) {
 			if c != v {
-				back_to_stack(halves[i], c)
+				back_to_stack(sheet, c)
 			}
 		}
+	}
+	for i, v in views {
+		sheet := app.quarters[i]
 		parent := C.gtk_widget_get_parent(v)
-		if parent != halves[i] {
+		if parent != sheet {
 			if parent != unsafe { nil } {
 				C.gtk_container_remove(parent, v)
 			}
-			pack(halves[i], v, true, 0)
+			pack(sheet, v, true, 0)
 		}
 	}
 	if C.gtk_widget_get_parent(p) == unsafe { nil } {
 		C.gtk_stack_add_named(app.stack, p, c'split')
 	}
 	C.gtk_widget_show_all(p)
+	for i, sheet in app.quarters {
+		C.gtk_widget_set_visible(sheet, gb(i < views.len))
+		set_class(sheet, 'front', i < ids.len && ids[i] == active_id())
+	}
 	C.gtk_stack_set_visible_child(app.stack, p)
 	if C.gtk_paned_get_position(p) <= 0 {
 		C.gtk_paned_set_position(p, C.gtk_widget_get_allocated_width(app.stack) / 2)
 	}
-	C.gtk_widget_grab_focus(if cur().right { rv } else { lv })
+	side := C.gtk_widget_get_parent(app.quarters[1])
+	if views.len > 2 && C.gtk_paned_get_position(side) <= 0 {
+		C.gtk_paned_set_position(side, C.gtk_widget_get_allocated_height(app.stack) / 2)
+	}
+	if !visible(app.field) {
+		C.gtk_widget_grab_focus(view_of(active_id()))
+	}
+}
+
+// The page in a split the pointer or the keyboard went into is the one in use.
+fn on_view_focus(_ voidptr, _ voidptr, id voidptr) int {
+	s := cur()
+	if num(id) != s.active && num(id) in s.shown() {
+		C.g_idle_add(on_pane_front, id)
+	}
+	return 0
+}
+
+fn on_pane_front(id voidptr) int {
+	if num(id) in cur().shown() {
+		show_tab(num(id))
+	}
+	return 0
 }
 
 fn back_to_stack(p voidptr, v voidptr) {
@@ -597,27 +663,35 @@ fn back_to_stack(p voidptr, v voidptr) {
 }
 
 fn unsplit_stage() {
-	if app.split_paned == unsafe { nil } {
-		return
-	}
-	for half in children_of(app.split_paned) {
-		for c in children_of(half) {
-			back_to_stack(half, c)
+	for sheet in app.quarters {
+		for c in children_of(sheet) {
+			back_to_stack(sheet, c)
 		}
 	}
 }
 
-fn split_focus(right bool) {
-	mut s := cur()
-	if s.split_l == 0 {
+// The next page of the split, or the one before.
+fn split_focus(next bool) {
+	ids := cur().shown()
+	i := ids.index(active_id())
+	if ids.len > 1 {
+		C.gtk_widget_hide(app.field)
+		show_tab(ids[(i + if next { 1 } else { ids.len - 1 }) % ids.len])
+	}
+}
+
+// The engine's own developer tools: the key that opened them closes them.
+fn inspect(id u64) {
+	v := view_of(id)
+	if v == unsafe { nil } {
 		return
 	}
-	s.right = right
-	v := view_of(if right { s.split_r } else { s.split_l })
-	if v != unsafe { nil } {
-		C.gtk_widget_grab_focus(v)
+	i := C.webkit_web_view_get_inspector(v)
+	if C.webkit_web_inspector_get_web_view(i) != unsafe { nil } {
+		C.webkit_web_inspector_close(i)
+	} else {
+		C.webkit_web_inspector_show(i)
 	}
-	render()
 }
 
 // ---- downloads ----
@@ -674,7 +748,7 @@ fn on_download_finished(d voidptr, _ voidptr) {
 		done: ok
 	}
 	save_soon()
-	pill_show('Done: ${path.all_after_last('/')}')
+	pill_show(fill(if ok { 'Done: {name}' } else { 'Stopped: {name}' }, {'name': path.all_after_last('/')}))
 	C.g_timeout_add_seconds(4, on_pill_done, unsafe { nil })
 }
 
@@ -684,6 +758,6 @@ fn on_pill_done(_ voidptr) int {
 }
 
 fn on_download_failed(_ voidptr, err &C.GError, _ voidptr) {
-	show_note('Download stopped: ${vstr(err.message)}')
+	show_note(fill('Download stopped: {why}', {'why': vstr(err.message)}))
 	C.gtk_widget_hide(app.pill)
 }

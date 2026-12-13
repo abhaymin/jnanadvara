@@ -52,7 +52,7 @@ mut:
 	side_width       int  = 232
 	shield           bool = true
 	shield_paused    []string
-	split_view       bool
+	language         string // a code, "en", or '' for the desktop's
 	keep_awake       bool
 	awake_sites      []string
 	dusk             bool
@@ -108,6 +108,7 @@ struct SavedSpace {
 	name   string = 'Home'
 	active int
 	groups []Group
+	splits [][]int // each split's tabs, by their places in `tabs`
 	tabs   []SavedTab
 }
 

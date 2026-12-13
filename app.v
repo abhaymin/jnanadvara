@@ -27,10 +27,13 @@ mut:
 }
 
 fn (t &Tab) name() string {
+	if t.url == settings_url {
+		return tr('Settings')
+	}
 	if t.title != '' {
 		return t.title
 	}
-	return if t.url != '' { bare(t.url) } else { 'New tab' }
+	return if t.url != '' { bare(t.url) } else { tr('New tab') }
 }
 
 @[heap]
@@ -39,10 +42,8 @@ mut:
 	name    string
 	tabs    []&Tab
 	active  u64
-	split_l u64 // the split's two tabs, 0 when there is none
-	split_r u64
-	right   bool
 	groups  []Group
+	splits  [][]u64 // tabs shown together, two to four of them; a tab is in one split at most
 }
 
 enum Mode {
@@ -88,6 +89,7 @@ mut:
 	stack           voidptr
 	wall            voidptr
 	wall_css        voidptr
+	presses         voidptr
 	field           voidptr
 	entry           voidptr
 	site            voidptr
@@ -108,6 +110,7 @@ mut:
 	keyword_where   voidptr
 	keyword_why     voidptr
 	split_paned     voidptr
+	quarters        []voidptr // the split's places: left, right, under the right one, under the left one
 	float_win       voidptr
 	context         voidptr
 	private_context voidptr
@@ -148,6 +151,7 @@ mut:
 	dragging        u64 // the tab being carried, 0 when none
 	drop            Drop
 	editing         int // the group whose name is being typed
+	addressing      u64 // the tab whose address is being edited in its own row
 	draft           string
 	naming          bool
 	name_entry      voidptr
@@ -259,7 +263,8 @@ fn build() {
 	C.gtk_flow_box_set_homogeneous(app.pins, 0)
 	C.gtk_widget_set_valign(app.pins, C.GTK_ALIGN_START)
 	pack(side, app.pins, false, 0)
-	app.pin_drop = C.gtk_label_new(c'Drop here to pin')
+	app.pin_drop = C.gtk_label_new(c'')
+	says(app.pin_drop, 'label', 'Drop here to pin')
 	add_class(app.pin_drop, 'pindrop')
 	C.gtk_widget_set_no_show_all(app.pin_drop, 1)
 	pack(side, app.pin_drop, false, 0)
@@ -275,7 +280,9 @@ fn build() {
 	C.gtk_widget_set_can_focus(newtab, 0)
 	newtab_line := hbox(10)
 	pack(newtab_line, drawn('plus', 12), false, 0)
-	pack(newtab_line, label('New tab'), false, 0)
+	newtab_words := label('')
+	says(newtab_words, 'label', 'New tab')
+	pack(newtab_line, newtab_words, false, 0)
 	C.gtk_widget_set_halign(newtab_line, C.GTK_ALIGN_START)
 	C.gtk_container_add(newtab, newtab_line)
 	pack(column, newtab, false, 0)
@@ -290,14 +297,14 @@ fn build() {
 	foot := hbox(0)
 	add_class(foot, 'foot')
 	door := icon_button('settings', 15, 'door')
-	C.gtk_widget_set_tooltip_text(door, c'Settings')
+	says(door, 'tooltip-text', 'Settings')
 	part_name(door, 'door')
 	pack(foot, door, false, 0)
 	app.space_label = C.gtk_label_new(c'')
 	add_class(app.space_label, 'space')
 	pack(foot, app.space_label, false, 0)
 	ext_door := icon_button('puzzle', 15, 'door')
-	C.gtk_widget_set_tooltip_text(ext_door, c'Extensions')
+	says(ext_door, 'tooltip-text', 'Extensions')
 	part_name(ext_door, 'ext-door')
 	C.gtk_box_pack_end(foot, ext_door, 0, 0, 0)
 	app.ext_bar = hbox(2)
@@ -376,12 +383,13 @@ fn build() {
 	C.gtk_widget_set_size_request(peek_bar, -1, 40)
 	app.peek_host = label('')
 	pack(peek_bar, app.peek_host, true, 0)
-	peek_keep := flat_button('Open as Tab')
+	peek_keep := flat_button('')
+	says(peek_keep, 'label', 'Open as Tab')
 	C.gtk_widget_set_valign(peek_keep, C.GTK_ALIGN_CENTER)
 	pack(peek_bar, peek_keep, false, 0)
 	peek_shut := icon_button('close', 14, 'peekx')
 	C.gtk_widget_set_valign(peek_shut, C.GTK_ALIGN_CENTER)
-	C.gtk_widget_set_tooltip_text(peek_shut, c'Close (Esc)')
+	says(peek_shut, 'tooltip-text', 'Close (Esc)')
 	pack(peek_bar, peek_shut, false, 0)
 	pack(app.peek_card, peek_bar, false, 0)
 	C.gtk_widget_set_no_show_all(app.peek_card, 1)
@@ -405,7 +413,7 @@ fn build() {
 	C.gtk_widget_set_valign(app.field, C.GTK_ALIGN_START)
 	C.gtk_widget_set_margin_top(app.field, 96)
 	app.entry = C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(app.entry, c'Search or enter address')
+	says(app.entry, 'placeholder-text', 'Search or enter address')
 	pack(app.field, app.entry, false, 0)
 	app.site = vbox(2)
 	add_class(app.site, 'site')
@@ -434,7 +442,7 @@ fn build() {
 	C.gtk_widget_set_halign(app.find, C.GTK_ALIGN_END)
 	C.gtk_widget_set_valign(app.find, C.GTK_ALIGN_START)
 	app.find_entry = C.gtk_entry_new()
-	C.gtk_entry_set_placeholder_text(app.find_entry, c'Find on page')
+	says(app.find_entry, 'placeholder-text', 'Find on page')
 	pack(app.find, app.find_entry, false, 0)
 	app.find_count = C.gtk_label_new(c'')
 	pack(app.find, app.find_count, false, 0)
@@ -456,7 +464,9 @@ fn build() {
 	pack(app.offer, app.offer_label, false, 0)
 	app.offer_yes = C.gtk_button_new_with_label(c'Save')
 	pack(app.offer, app.offer_yes, false, 0)
-	offer_no := C.gtk_button_new_with_label(c'Not now')
+	offer_no := C.gtk_button_new_with_label(c'')
+	says(offer_no, 'label', 'Not now')
+	part_name(offer_no, 'button not now')
 	pack(app.offer, offer_no, false, 0)
 	C.gtk_widget_set_no_show_all(app.offer, 1)
 	C.gtk_overlay_add_overlay(overlay, app.offer)
@@ -504,6 +514,12 @@ fn build() {
 	page_prepare()
 
 	connect(window, 'key-press-event', on_key, unsafe { nil })
+	// The focus ring is for the keyboard: a press of the mouse puts it away, Tab brings it back.
+	// Heard before the buttons hear it; the window keeps the gesture as long as it lives.
+	app.presses = C.gtk_gesture_multi_press_new(window)
+	C.gtk_gesture_single_set_button(app.presses, 0)
+	C.gtk_event_controller_set_propagation_phase(app.presses, C.GTK_PHASE_CAPTURE)
+	connect(app.presses, 'pressed', on_any_press, unsafe { nil })
 	connect(window, 'delete-event', on_delete, unsafe { nil })
 	connect(window, 'destroy', on_destroy, unsafe { nil })
 	connect(window, 'window-state-event', on_window_state, unsafe { nil })
@@ -533,7 +549,7 @@ fn lights() voidptr {
 	for i, name in ['close', 'min', 'max'] {
 		l := C.gtk_button_new()
 		add_class(l, 'light', name)
-		C.gtk_widget_set_tooltip_text(l, cs(['Close', 'Minimize', 'Zoom'][i]))
+		says(l, 'tooltip-text', ['Close', 'Minimize', 'Zoom'][i])
 		C.gtk_widget_set_can_focus(l, 0)
 		C.gtk_widget_set_valign(l, C.GTK_ALIGN_CENTER)
 		connect(l, 'clicked', on_light, ptr(u64(i)))
@@ -550,7 +566,7 @@ fn helm() voidptr {
 	for i, name in ['back', 'forward', 'reload'] {
 		d := icon_button(name, 16, 'door')
 		add_class(d, 'helm')
-		C.gtk_widget_set_tooltip_text(d, cs(['Back', 'Forward', 'Reload'][i]))
+		says(d, 'tooltip-text', ['Back', 'Forward', 'Reload'][i])
 		C.gtk_widget_set_valign(d, C.GTK_ALIGN_CENTER)
 		connect(d, 'clicked', on_helm, ptr(u64(i)))
 		pack(b, d, false, 0)
@@ -625,7 +641,7 @@ fn on_row_activated(_ voidptr, row voidptr, _ voidptr) {
 	if g != 0 {
 		toggle_group(g)
 	} else {
-		show_tab(get_id(row))
+		tab_clicked(get_id(row))
 	}
 }
 
@@ -653,7 +669,7 @@ fn on_frame_moved(p voidptr, _ voidptr, _ voidptr) {
 	if C.gtk_widget_get_parent(app.side) != p {
 		return
 	}
-	right := app.settings.side_position == 'right'
+	right := side_at_end()
 	total := C.gtk_widget_get_allocated_width(p)
 	if right && total <= 440 {
 		return
@@ -728,6 +744,8 @@ fn restore() {
 			sp.tabs << nt
 			next++
 		}
+		first := next - u64(s.tabs.len)
+		sp.splits = s.splits.map(it.filter(it >= 0 && it < s.tabs.len).map(first + u64(it)))
 		normalize(mut sp)
 		if sp.tabs.len > 0 {
 			i := if s.active < 0 || s.active >= sp.tabs.len { sp.tabs.len - 1 } else { s.active }
@@ -754,6 +772,7 @@ fn restore() {
 	}
 	app.next = next
 	app.settings = load_settings()
+	speak(app.settings.language)
 	app.history = load_history()
 	app.bookmarks = load_bookmarks()
 	app.hidden = load_hidden()
@@ -785,6 +804,7 @@ fn session_now() Session {
 			name:   s.name
 			active: active
 			groups: s.groups
+			splits: s.splits.map(it.map(kept.map(it.id).index(it)).filter(it >= 0)).filter(it.len > 1)
 			tabs:   kept.map(SavedTab{it.url, it.title, it.pinned, it.group})
 		}
 	}
@@ -817,6 +837,10 @@ fn save_now() {
 	save('downloads.json', app.downloads)
 }
 
+fn on_any_press(_ voidptr, _ int, _ f64, _ f64, _ voidptr) {
+	C.gtk_window_set_focus_visible(app.window, 0)
+}
+
 fn is_dark() bool {
 	return match app.settings.theme {
 		'dark' { true }
@@ -830,7 +854,7 @@ fn apply_theme() {
 	C.search_set_prefers_dark(gb(dark))
 	// Settings' quiet text: light.css's @muted is 3.3:1 on white, Settings wants 4.5:1.
 	css := (if dark { dark_css } else { light_css }) + '\n@define-color setmuted ' +
-		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n' + style_css + more_css() + ext_css +
+		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n' + style_css.replace('Cantarell,', script_fonts()) + more_css() + ext_css +
 		glass_css(dark) + card_css(dark)
 	C.gtk_css_provider_load_from_data(app.css, cs(css), css.len, unsafe { nil })
 	apply_blur()
@@ -858,6 +882,15 @@ button.door.helm:hover { color: @ink; }
 .rows row.group:hover { background-color: @hover; }
 .rows row.group label.title, button.chip.group label.title { font-size: 12.5px; font-weight: 500; color: @muted; }
 .rows row.group image { color: @muted; }
+.rows row entry.address, .chip entry.address {
+  min-height: 20px; margin-left: -5px; padding: 0 5px; border: none; border-radius: 5px; box-shadow: none; outline: none;
+  background: @ground; color: @ink; font-size: 13px;
+}
+.rows row entry.address selection, .chip entry.address selection { background-color: rgba(119, 153, 165, 0.45); color: @ink; }
+/* The empty title bar takes no room (themes give it 46 px), and with nothing compositing
+   the solid border GTK draws is in the colour of the window. */
+window.search > .titlebar { min-height: 0; padding: 0; margin: 0; border: none; box-shadow: none; background: none; }
+window.search.solid-csd decoration { background-color: @frame; background-image: none; box-shadow: none; }
 .rows row.group entry, .chip.group entry {
   min-height: 22px; padding: 0 6px; border: none; box-shadow: none; border-radius: 6px;
   background-color: @wash; color: @ink; font-size: 12.5px;
@@ -865,6 +898,11 @@ button.door.helm:hover { color: @ink; }
 .chip.group { min-height: 28px; padding: 0 8px 0 11px; margin-right: 2px; }
 label.dot { min-width: 8px; min-height: 8px; border-radius: 50%; font-size: 1px; padding: 0; }
 .rows row:drop(active) { box-shadow: inset 0 2px 0 @muted; }
+.rows row.after:drop(active) { box-shadow: inset 0 -2px 0 @muted; }
+.rows row.merge:drop(active) { background-color: @wash; box-shadow: inset 0 0 0 1.5px #7799a5; }
+button.chip.merge:drop(active) { background-color: @wash; box-shadow: inset 0 0 0 1.5px #7799a5; }
+button.chip.after:drop(active) { box-shadow: inset -2px 0 0 @muted; }
+.beside { color: @muted; }
 .rows row.group:drop(active), button.newtab:drop(active), button.chip.group:drop(active),
 button.plus:drop(active) { background-color: @wash; box-shadow: none; }
 button.pin:drop(active), button.chip:drop(active) { box-shadow: inset 2px 0 0 @muted; }
@@ -874,6 +912,7 @@ label.pindrop {
   border-radius: 8px; color: @muted; font-size: 12px;
 }
 label.pindrop:drop(active) { background-color: @wash; }
+*:drop(active) { border-color: #7799a5; box-shadow: inset 0 0 0 1px #7799a5; }
 .hold { background: none; }
 .side.right { border-right: none; border-left: 1px solid @hairline; }
 /* Over the page there is no desktop behind it to blur: the column is solid there. */
@@ -997,8 +1036,10 @@ button.swatch {
 .setbody entry:focus { border-color: @faint; box-shadow: none; }
 .setbody switch {
   min-width: 34px; min-height: 20px; padding: 0; border: none; border-radius: 10px;
-  background-image: none; background-color: @faint; box-shadow: none; color: transparent; font-size: 0;
+  background-image: none; background-color: mix(@faint, @muted, 0.7); box-shadow: none; color: transparent; font-size: 0;
 }
+/* Drawn by GTK only while the keyboard is in use. */
+.setbody button, .setbody switch, .setnav button { outline: 2px solid @ink; outline-offset: 1px; -gtk-outline-radius: 9px; }
 .setbody switch:hover { opacity: 0.85; }
 .setbody switch:checked { background-color: @ink; }
 .setbody switch slider {
@@ -1083,14 +1124,15 @@ window.search.carded, window.search.carded paned.frame, window.search.carded .ma
 	}
 	return around + '
 .carded .sheet {
-  background-color: @ground; border: 1px solid alpha(@ink, 0.08); border-radius: 10px;
+  background-color: @ground; border: 1px solid alpha(@ink, 0.14); border-radius: 10px;
   box-shadow: 0 1px 6px rgba(0, 0, 0, ${if dark { 0.35 } else { 0.07 }});
 }
 .carded .sheet.apart { background: none; border: none; }
 .carded .stage, .carded .pages { background: none; }
 .carded .wall { border-radius: 9px; }
+.carded .sheet.front { border-color: #7799a5; }
 .carded paned.split > separator {
-  min-width: 8px; margin: 0; padding: 0; border: none; background: none;
+  min-width: 8px; min-height: 8px; margin: 0; padding: 0; border: none; background: none;
 }
 '
 }
@@ -1146,7 +1188,7 @@ fn apply_card() {
 	set_class(app.window, 'carded', on)
 	gap := if on { 8 } else { 0 }
 	beside := !side_hidden()
-	right := app.settings.side_position == 'right'
+	right := side_at_end()
 	C.gtk_widget_set_margin_top(app.sheet, gap)
 	C.gtk_widget_set_margin_bottom(app.sheet, gap)
 	C.gtk_widget_set_margin_start(app.sheet, if beside && !right { 0 } else { gap })
@@ -1192,10 +1234,15 @@ fn on_view_draw(v voidptr, cr voidptr, _ voidptr) int {
 	return 1
 }
 
-// Whether a widget is one of the split's two halves (a floated page's window is not).
+// Whether a widget is one of the split's places (a floated page's window is not).
 fn is_half(half voidptr) bool {
-	return app.split_paned != unsafe { nil } && half != unsafe { nil }
-		&& C.gtk_widget_get_parent(half) == app.split_paned
+	return half in app.quarters
+}
+
+// Whether the column stands where a line of text ends: on the right, or, in Arabic and Urdu,
+// where GTK mirrors the window, on the left. Left and Right stay the sides they say.
+fn side_at_end() bool {
+	return (app.settings.side_position == 'right') != right_to_left()
 }
 
 // The column hides until the pointer is at the window's edge (side layout, unfolded).
@@ -1209,7 +1256,7 @@ fn side_hidden() bool {
 fn place_side() {
 	s := app.settings
 	hides := side_hidden()
-	right := s.side_position == 'right'
+	right := side_at_end()
 	key := '${hides} ${right}'
 	if key != app.side_key {
 		app.side_key = key
@@ -1249,7 +1296,7 @@ fn place_divider() {
 		return
 	}
 	w := app.settings.side_width
-	if app.settings.side_position != 'right' {
+	if !side_at_end() {
 		C.gtk_paned_set_position(app.frame, w)
 		return
 	}
@@ -1297,6 +1344,7 @@ struct Line {
 	live    bool
 	group   int
 	gear    bool // Settings, which shows the gear
+	split   bool
 }
 
 // The tab's part name for the self-test: its bare address and title, as Antarjāla's.
@@ -1325,7 +1373,8 @@ fn render() {
 			pinned:  t.pinned
 			private: t.private
 			icon:    t.icon
-			live:    t.id == s.active || t.id == s.split_l || t.id == s.split_r
+			live:    t.id in s.shown()
+			split:   s.split_at(t.id) >= 0
 			group:   t.group
 			gear:    t.url == settings_url
 		}
@@ -1403,13 +1452,17 @@ fn render() {
 
 	C.gtk_label_set_text(app.space_label, cs(if app.spaces.len > 1 { s.name } else { '' }))
 	// A group's new name is typed where its name was.
-	if app.editing != 0 {
+	if app.editing != 0 || app.addressing != 0 {
 		if app.name_entry != unsafe { nil } {
 			C.gtk_widget_grab_focus(app.name_entry)
-			C.gtk_editable_set_position(app.name_entry, -1)
+			// An address is taken whole, ready to be replaced (grabbing the focus selects it).
+			if app.addressing == 0 {
+				C.gtk_editable_set_position(app.name_entry, -1)
+			}
 			app.naming = true
 		} else {
 			app.editing = 0
+			app.addressing = 0
 		}
 	}
 }
@@ -1461,7 +1514,12 @@ fn tab_row(l Line, colour int) voidptr {
 	C.gtk_event_box_set_visible_window(hold, 0)
 	line := hbox(8)
 	pack(line, mark(l), false, 0)
-	pack(line, title_label(l.name), true, 0)
+	pack(line, if app.addressing == l.id { address_entry() } else { title_label(l.name) }, true, 0)
+	if l.split {
+		beside := drawn('split', 12)
+		add_class(beside, 'beside')
+		pack(line, beside, false, 0)
+	}
 	x := icon_button('close', 9, 'x')
 	set_id(x, l.id)
 	part_name(x, 'close ${l.part()}')
@@ -1491,10 +1549,16 @@ fn tab_chip(l Line, colour int) voidptr {
 	line := hbox(6)
 	pack(line, mark(l), false, 0)
 	if !l.pinned {
-		title := title_label(l.name)
-		C.gtk_label_set_width_chars(title, 16)
-		C.gtk_label_set_max_width_chars(title, 16)
-		pack(line, title, false, 0)
+		if app.addressing == l.id {
+			e := address_entry()
+			C.gtk_entry_set_width_chars(e, 16)
+			pack(line, e, false, 0)
+		} else {
+			title := title_label(l.name)
+			C.gtk_label_set_width_chars(title, 16)
+			C.gtk_label_set_max_width_chars(title, 16)
+			pack(line, title, false, 0)
+		}
 	}
 	C.gtk_container_add(b, line)
 	C.gtk_widget_set_tooltip_text(b, cs(l.name))
@@ -1542,7 +1606,84 @@ fn mark(l Line) voidptr {
 }
 
 fn on_tab_clicked(b voidptr, _ voidptr) {
-	show_tab(get_id(b))
+	tab_clicked(get_id(b))
+}
+
+// A click on a tab: brings it to the front. On the one already there, its title gives way
+// to its address, selected and ready to change. (A pin shows neither.)
+fn tab_clicked(id u64) {
+	t := tab(id) or { return }
+	if id != active_id() || t.url == '' || t.pinned || is_settings(id) {
+		show_tab(id)
+		return
+	}
+	if app.addressing == id {
+		return
+	}
+	C.gtk_widget_hide(app.field)
+	app.addressing = id
+	app.draft = editable(t.url)
+	app.naming = false
+	// After the click's own handler is done with the row this draws again.
+	C.g_idle_add(on_address_start, unsafe { nil })
+}
+
+fn on_address_start(_ voidptr) int {
+	render()
+	return 0
+}
+
+fn address_entry() voidptr {
+	e := C.gtk_entry_new()
+	add_class(e, 'address')
+	part_name(e, 'tab-address')
+	C.gtk_entry_set_text(e, cs(app.draft))
+	C.gtk_entry_set_width_chars(e, 8)
+	connect(e, 'changed', on_name_changed, unsafe { nil })
+	connect(e, 'activate', on_address_go, unsafe { nil })
+	connect(e, 'key-press-event', on_address_key, unsafe { nil })
+	connect(e, 'focus-out-event', on_address_left, unsafe { nil })
+	app.name_entry = e
+	return e
+}
+
+fn on_address_go(_ voidptr, _ voidptr) {
+	C.g_idle_add(on_address_end, ptr(1))
+}
+
+fn on_address_key(_ voidptr, ev &C.GdkEventKey, _ voidptr) int {
+	if ev.keyval == u32(C.GDK_KEY_Escape) {
+		C.g_idle_add(on_address_end, unsafe { nil })
+		return 1
+	}
+	return 0
+}
+
+fn on_address_left(_ voidptr, _ voidptr, _ voidptr) int {
+	C.g_idle_add(on_address_end, unsafe { nil })
+	return 0
+}
+
+// The title again; with `enter` (Return), the tab opens what was typed.
+fn on_address_end(enter voidptr) int {
+	id := app.addressing
+	if id == 0 {
+		return 0
+	}
+	app.addressing = 0
+	app.naming = false
+	text := app.draft
+	render()
+	if enter != unsafe { nil } {
+		v := view_of(id)
+		if v != unsafe { nil } {
+			C.gtk_widget_grab_focus(v)
+		}
+		if u := place_for(text, tmpl(), app.settings.keywords) {
+			load_tab(id, u)
+		}
+	}
+	return 0
 }
 
 fn on_tab_x(b voidptr, _ voidptr) {
@@ -1583,10 +1724,19 @@ fn tab_menu(id u64, ev voidptr) {
 		]
 		items << ['Add to Home Tiles', 'tile']
 	}
+	// The mouse isn't the only way into a split and out of it.
+	if cur().split_at(id) >= 0 {
+		items << ['Take Out of Split', 'apart']
+	} else if id != active_id() && !t.pinned && t.url != settings_url {
+		items << ['Show Beside This Page', 'beside']
+	}
+	if web {
+		items << ['Inspect Page', 'inspect']
+	}
 	items << [['Close Other Tabs', 'others'], ['Close', 'close']]
 	menu := C.gtk_menu_new()
 	for it in items {
-		item := C.gtk_menu_item_new_with_label(cs(it[0]))
+		item := C.gtk_menu_item_new_with_label(cs(tr(it[0])))
 		set_id(item, id)
 		set_str(item, c'act', it[1])
 		connect(item, 'activate', on_menu_item, unsafe { nil })
@@ -1607,18 +1757,17 @@ fn on_menu_item(item voidptr, _ voidptr) {
 		'ungroup' { ungroup_tab(id) }
 		'translate' { translate_tab(id) }
 		'tile' { add_tile(id) }
+		'beside' { merge_tabs(id, active_id()) }
+		'apart' { take_out(id) }
+		'inspect' { inspect(id) }
 		'others' { close_others(id) }
 		else { close_tab(id) }
 	}
 }
 
-// The tab keys act on: the focused half of a split, else the selected tab.
+// The tab keys act on: the one in front, which in a split is the page in use.
 fn active_id() u64 {
-	s := cur()
-	if s.split_l != 0 {
-		return if s.right { s.split_r } else { s.split_l }
-	}
-	return s.active
+	return cur().active
 }
 
 fn view_of(id u64) voidptr {
@@ -1695,16 +1844,16 @@ fn show_tab(id u64) {
 	}
 	app.space = si
 	mut s := app.spaces[si]
-	in_split := s.split_l != 0 && (id == s.split_l || id == s.split_r)
-	if in_split {
-		s.right = id == s.split_r
-	} else {
-		s.active = id
-	}
+	s.active = id
+	in_split := s.split_at(id) >= 0
 	mut t := tab(id) or { return }
 	t.used = now()
+	// The field a blank tab was showing doesn't follow to a tab with a page.
+	if t.url != '' && app.mode == .address && entry_text(app.entry) == '' {
+		C.gtk_widget_hide(app.field)
+	}
 	if in_split {
-		show_split(s.split_l, s.split_r)
+		show_split(s.shown())
 	} else if t.url == settings_url {
 		unsplit_stage()
 		settings_show()
@@ -1789,10 +1938,10 @@ fn close_tab(id u64) {
 	mut s := app.spaces[si]
 	ids := order_of(s)
 	at := ids.index(id)
-	if s.split_l != 0 && (s.split_l == id || s.split_r == id) {
-		s.active = if s.split_l == id { s.split_r } else { s.split_l }
-		s.split_l = 0
-		s.split_r = 0
+	// Another page of its split comes to the front, if it has one.
+	beside := s.split_at(id)
+	if s.active == id && beside >= 0 {
+		s.active = s.splits[beside].filter(it != id)[0]
 	}
 	i := s.tabs.map(it.id).index(id)
 	mut t := s.tabs[i]
@@ -1909,10 +2058,10 @@ fn jump(n int) {
 
 // One line at the bottom; with `yes`, a button that saves the pending sign-in.
 fn show_offer(text string, yes string) {
-	C.gtk_label_set_text(app.offer_label, cs(text))
+	C.gtk_label_set_text(app.offer_label, cs(tr(text)))
 	app.offering = yes != ''
 	if app.offering {
-		C.gtk_button_set_label(app.offer_yes, cs(yes))
+		C.gtk_button_set_label(app.offer_yes, cs(tr(yes)))
 	}
 	reveal(app.offer)
 	if !app.offering {
@@ -1960,7 +2109,7 @@ fn switch_space(n int) {
 		id := app.next
 		app.next++
 		app.spaces << &Space{
-			name:   'Space ${n + 1}'
+			name:   fill('Space {n}', {'n': (n + 1).str()})
 			tabs:   [blank_tab(id, '', '', false, false)]
 			active: id
 		}

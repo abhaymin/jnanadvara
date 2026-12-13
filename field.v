@@ -34,9 +34,9 @@ fn field_open(mode Mode) {
 	blank := t.url == ''
 	text := if mode == .address && !blank { editable(t.url) } else { '' }
 	C.gtk_entry_set_placeholder_text(app.entry, if mode == .tabs {
-		c'Switch to tab'
+		cs(tr('Switch to tab'))
 	} else {
-		c'Search or enter address'
+		cs(tr('Search or enter address'))
 	})
 	app.quiet = true
 	C.gtk_entry_set_text(app.entry, cs(text))
@@ -55,24 +55,22 @@ fn field_open(mode Mode) {
 	C.gtk_editable_select_region(app.entry, 0, -1)
 }
 
-// Over the page, centred; in Split View over the half that has the keyboard, not across both.
+// Over the page, centred; in a split over the page in use, not across them all.
 fn place_field() {
-	s := cur()
-	mut before, mut after := 0, 0
+	at := cur().shown().index(active_id())
+	mut before, mut above, mut after := 0, 0, 0
 	mut width := 560
-	if s.split_l != 0 && app.split_paned != unsafe { nil } {
-		whole := C.gtk_widget_get_allocated_width(app.stack)
-		left := C.gtk_paned_get_position(app.split_paned)
-		half := if s.right { whole - left } else { left }
-		if s.right {
-			before = left
-		} else {
-			after = whole - left
-		}
-		width = math.max(200, math.min(560, half - 32))
+	if cur().shown().len > 1 && at < app.quarters.len {
+		sheet := app.quarters[at]
+		C.gtk_widget_translate_coordinates(sheet, app.stack, 0, 0, &before, &above)
+		wide := C.gtk_widget_get_allocated_width(sheet)
+		after = math.max(0, C.gtk_widget_get_allocated_width(app.stack) - before - wide)
+		width = math.max(200, math.min(560, wide - 32))
 	}
-	C.gtk_widget_set_margin_start(app.field, before)
-	C.gtk_widget_set_margin_end(app.field, after)
+	C.gtk_widget_set_margin_top(app.field, above + if above > 0 || width < 560 { 48 } else { 96 })
+	start, end := if right_to_left() { after, before } else { before, after }
+	C.gtk_widget_set_margin_start(app.field, start)
+	C.gtk_widget_set_margin_end(app.field, end)
 	C.gtk_widget_set_size_request(app.field, width, -1)
 }
 
@@ -159,8 +157,8 @@ fn refresh(text string, fresh bool) {
 	clear(app.hits)
 	for h in hits {
 		sub := match h.kind {
-			.tab { 'Open tab · ${bare(h.url)}' }
-			.bookmark { 'Bookmark · ${bare(h.url)}' }
+			.tab { fill('Open tab · {site}', {'site': bare(h.url)}) }
+			.bookmark { fill('Bookmark · {site}', {'site': bare(h.url)}) }
 			.history { bare(h.url) }
 		}
 		C.gtk_container_add(app.hits, hit_row(if h.title == '' { sub } else { h.title }, sub))
@@ -169,9 +167,9 @@ fn refresh(text string, fresh bool) {
 	if app.mode == .address && words != '' && !fresh {
 		// A site keyword is read first: "yt cats" searches YouTube, whatever the engine.
 		last := if k := keyword_match(text, app.settings.keywords) {
-			'Search ${site_name(k.keyword.template)} for “${k.words}”'
+			fill('Search {site} for “{words}”', {'site': site_name(k.keyword.template), 'words': k.words})
 		} else {
-			'Search ${engine_name(app.settings.engine, app.settings.custom_engine)} for “${words}”'
+			fill('Search {site} for “{words}”', {'site': engine_name(app.settings.engine, app.settings.custom_engine), 'words': words})
 		}
 		C.gtk_container_add(app.hits, hit_row(last, ''))
 	}
