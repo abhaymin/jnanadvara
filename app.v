@@ -1659,7 +1659,11 @@ fn on_address_key(_ voidptr, ev &C.GdkEventKey, _ voidptr) int {
 	return 0
 }
 
-fn on_address_left(_ voidptr, _ voidptr, _ voidptr) int {
+fn on_address_left(e voidptr, _ voidptr, _ voidptr) int {
+	// Not when it is the window that lost the keyboard: an address is often fetched from another.
+	if C.gtk_window_get_focus(app.window) == e {
+		return 0
+	}
 	C.g_idle_add(on_address_end, unsafe { nil })
 	return 0
 }
