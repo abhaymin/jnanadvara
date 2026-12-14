@@ -342,6 +342,7 @@ fn build() {
 	add_class(overlay, 'stage')
 	app.stack = C.gtk_stack_new()
 	add_class(app.stack, 'pages')
+	part_name(app.stack, 'page')
 	C.gtk_stack_set_transition_type(app.stack, C.GTK_STACK_TRANSITION_TYPE_NONE)
 	app.wall = vbox(0)
 	add_class(app.wall, 'wall')

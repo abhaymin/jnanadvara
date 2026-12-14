@@ -67,6 +67,13 @@ type example.com
 press enter
 expect url example.com
 
+# A click in the page leaves the address too.
+click row example.com
+expect part tab-address
+click page
+expect nopart tab-address
+expect url example.com
+
 # The gear opens Settings as a tab; sections, switches and pictures answer clicks.
 click door
 expect active settings
