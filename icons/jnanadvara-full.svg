@@ -1,1 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#0F3D33"></rect><path d="M100 204v-88a28 28 0 0 1 56 0v88z" fill="#F4E9D0" opacity="0.14"></path><path d="M72 204V114a56 56 0 0 1 112 0v90" fill="none" stroke="#F4E9D0" stroke-width="14" stroke-linecap="round"></path><path d="M52 204h152" stroke="#F4E9D0" stroke-width="14" stroke-linecap="round"></path><path d="M128 104c9 11 14 18 14 27a14 14 0 0 1-28 0c0-9 5-16 14-27z" fill="#F2A33A"></path></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1C6756"/>
+      <stop offset="48%" stop-color="#0F3D33"/>
+      <stop offset="100%" stop-color="#07211B"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F4E9D0" stop-opacity="0.20"/>
+      <stop offset="45%" stop-color="#F4E9D0" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="sanctumGlow" cx="0.5" cy="0.62" r="0.56">
+      <stop offset="0%" stop-color="#FFC65C" stop-opacity="0.46"/>
+      <stop offset="45%" stop-color="#F2A33A" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0F3D33" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="niche" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#092922"/>
+      <stop offset="65%" stop-color="#124237"/>
+      <stop offset="100%" stop-color="#195245"/>
+    </linearGradient>
+    <linearGradient id="arch" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFBF0"/>
+      <stop offset="55%" stop-color="#F3E5C8"/>
+      <stop offset="100%" stop-color="#CEB88E"/>
+    </linearGradient>
+    <linearGradient id="sill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAF0DA"/>
+      <stop offset="100%" stop-color="#BBA376"/>
+    </linearGradient>
+    <linearGradient id="flameOuter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE490"/>
+      <stop offset="58%" stop-color="#FFA62B"/>
+      <stop offset="100%" stop-color="#D96B08"/>
+    </linearGradient>
+    <linearGradient id="flameCore" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#FFF3C6"/>
+      <stop offset="100%" stop-color="#FFC145"/>
+    </linearGradient>
+    <linearGradient id="bowl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F2CE85"/>
+      <stop offset="100%" stop-color="#A87224"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="58" fill="url(#plate)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="url(#rim)" stroke-width="2"/>
+
+  <!-- Subtle arch drop shadow -->
+  <path d="M68 197V114a60 60 0 0 1 120 0v83z" fill="#041511" opacity="0.42"/>
+
+  <!-- Inner sanctuary niche bathed from within -->
+  <path d="M80 194V114a48 48 0 0 1 96 0v80z" fill="url(#niche)"/>
+  <path d="M80 194V114a48 48 0 0 1 96 0v80z" fill="url(#sanctumGlow)"/>
+
+  <!-- Sculpted architectural doorway arch (flat base seated flush on the sill) -->
+  <path fill="url(#arch)" d="M62 194V114a66 66 0 0 1 132 0v80h-19v-80a47 47 0 0 0-94 0v80z"/>
+
+  <!-- Solid beveled threshold sill -->
+  <rect x="44" y="191" width="168" height="19" rx="6" fill="url(#sill)"/>
+  <rect x="46" y="192" width="164" height="2.5" rx="1.25" fill="#FFFDF5" opacity="0.55"/>
+
+  <!-- Grounded wick connecting flame to bowl -->
+  <rect x="126.5" y="158" width="3" height="11" rx="1.5" fill="#5A3912"/>
+
+  <!-- Minimalist golden diya lamp bowl grounded inside the doorway -->
+  <path d="M99 169h58a29 20 0 0 1-58 0z" fill="url(#bowl)"/>
+  <ellipse cx="128" cy="169" rx="29" ry="3.5" fill="#FFE8B0" opacity="0.9"/>
+
+  <!-- Multi-layered luminous flame seated right above the wick -->
+  <path d="M128 106c14 18 22 30 22 42a22 22 0 0 1-44 0c0-12 8-24 22-42z" fill="url(#flameOuter)"/>
+  <path d="M128 126c7.5 10 11.5 16.5 11.5 23.5a11.5 11.5 0 0 1-23 0c0-7 4-13.5 11.5-23.5z" fill="url(#flameCore)"/>
+</svg>
