@@ -837,7 +837,7 @@ fn save_now() {
 	save('closed-tabs.json', closed_for_disk(app.closed))
 	save('bookmarks.json', app.bookmarks)
 	save('hidden.json', app.hidden)
-	save('downloads.json', app.downloads)
+	save('downloads.json', downloads_for_disk(app.downloads))
 }
 
 fn on_any_press(_ voidptr, _ int, _ f64, _ f64, _ voidptr) {

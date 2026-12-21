@@ -238,6 +238,16 @@ fn toggle_bookmark(id u64) {
 fn downloads_panel() {
 	panel_head('Downloads')
 	panel_list('Search downloads')
+	clear_button := flat_button('Clear finished')
+	C.gtk_widget_set_halign(clear_button, C.GTK_ALIGN_START)
+	connect(clear_button, 'clicked', on_clear_finished_downloads, unsafe { nil })
+	pack(app.panel, clear_button, false, 0)
+}
+
+fn on_clear_finished_downloads(_ voidptr, _ voidptr) {
+	app.downloads = app.downloads.filter(!it.done)
+	save_now()
+	close_panel()
 }
 
 fn fill_downloads(text string) {
@@ -697,10 +707,12 @@ fn inspect(id u64) {
 
 // ---- downloads ----
 
-fn on_download_started(_ voidptr, d voidptr, _ voidptr) {
+fn on_download_started(context voidptr, d voidptr, _ voidptr) {
 	connect(d, 'decide-destination', on_decide_destination, unsafe { nil })
 	connect(d, 'received-data', on_received_data, unsafe { nil })
-	connect(d, 'finished', on_download_finished, unsafe { nil })
+	// Capture the originating context at start; the tab may close before completion.
+	private := context == app.private_context
+	connect(d, 'finished', on_download_finished, ptr(if private { u64(1) } else { u64(0) }))
 	connect(d, 'failed', on_download_failed, unsafe { nil })
 }
 
@@ -737,16 +749,18 @@ fn on_received_data(d voidptr, _ u64, _ voidptr) {
 	pill_show('${destination_name(d)} — ${pct:.0f}%')
 }
 
-fn on_download_finished(d voidptr, _ voidptr) {
+fn on_download_finished(d voidptr, data voidptr) {
+	private := num(data) != 0
 	path := vstr(C.webkit_download_get_destination(d)).trim_string_left('file://')
 	request := C.webkit_download_get_request(d)
 	url := if request == unsafe { nil } { '' } else { vstr(C.webkit_uri_request_get_uri(request)) }
 	response := C.webkit_download_get_response(d)
 	ok := response == unsafe { nil } || C.webkit_uri_response_get_status_code(response) < 400
 	app.downloads << Download{
-		url:  url
+		url:  if private { '' } else { url }
 		path: path
 		done: ok
+		private: private
 	}
 	save_soon()
 	pill_show(fill(if ok { 'Done: {name}' } else { 'Stopped: {name}' }, {'name': path.all_after_last('/')}))

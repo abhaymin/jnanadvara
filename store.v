@@ -142,6 +142,7 @@ struct Download {
 	url  string
 	path string
 	done bool
+	private bool // retained only in memory
 }
 
 struct Account {
@@ -206,8 +207,13 @@ fn load_hidden() map[string][]Hidden {
 	return json2.decode[map[string][]Hidden](read_file('hidden.json')) or { map[string][]Hidden{} }
 }
 
+fn downloads_for_disk(downloads []Download) []Download {
+	return downloads.filter(!it.private)
+}
+
 fn load_downloads() []Download {
-	return json2.decode[[]Download](read_file('downloads.json')) or { []Download{} }
+	downloads := json2.decode[[]Download](read_file('downloads.json')) or { []Download{} }
+	return downloads_for_disk(downloads)
 }
 
 fn load_accounts() []Account {
