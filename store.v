@@ -170,6 +170,30 @@ fn load_session() Session {
 	return json2.decode[Session](read_file('session.json')) or { Session{} }
 }
 
+// Keep the same oldest-first recovery format and limit as the Rust browser.
+const closed_tab_limit = 100
+
+fn remember_closed(mut tabs []SavedTab, url string, title string, private bool) {
+	if private || url == '' {
+		return
+	}
+	tabs << SavedTab{url: url, title: title}
+	if tabs.len > closed_tab_limit {
+		tabs = tabs[tabs.len - closed_tab_limit..].clone()
+	}
+}
+
+// Non-web addresses can be reopened in this run, but never saved for a restart.
+fn closed_for_disk(tabs []SavedTab) []SavedTab {
+	kept := tabs.filter(it.url.starts_with('https://') || it.url.starts_with('http://'))
+	return if kept.len > closed_tab_limit { kept[kept.len - closed_tab_limit..].clone() } else { kept }
+}
+
+fn load_closed_tabs() []SavedTab {
+	tabs := json2.decode[[]SavedTab](read_file('closed-tabs.json')) or { []SavedTab{} }
+	return closed_for_disk(tabs)
+}
+
 fn load_history() []Visit {
 	return json2.decode[[]Visit](read_file('history.json')) or { []Visit{} }
 }

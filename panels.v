@@ -158,7 +158,8 @@ fn fill_history(text string) {
 
 fn on_clear_history(_ voidptr, _ voidptr) {
 	app.history.clear()
-	save_soon()
+	app.closed.clear()
+	save_now()
 	close_panel()
 	show_note('History cleared')
 }

@@ -114,3 +114,24 @@ fn test_old_gradient_names() {
 	assert load_settings().wall_value == 'seaweed'
 	assert gradient('dusk') == gradient('seaweed') && gradient('') == gradient('wheat')
 }
+
+fn test_closed_tab_recovery_is_bounded_and_excludes_private_and_non_web_pages() {
+	mut tabs := []SavedTab{}
+	remember_closed(mut tabs, 'https://private.example/', 'Private', true)
+	remember_closed(mut tabs, '', 'Blank', false)
+	assert tabs.len == 0
+	for i in 0 .. 105 {
+		remember_closed(mut tabs, 'https://example.org/${i}', 'Page', false)
+	}
+	assert tabs.len == closed_tab_limit
+	assert tabs[0].url == 'https://example.org/5'
+	remember_closed(mut tabs, 'file:///home/user/document', 'Local', false)
+	remember_closed(mut tabs, 'search://settings', 'Settings', false)
+	saved := closed_for_disk(tabs)
+	assert saved.len == closed_tab_limit - 2
+	assert saved.last().url == 'https://example.org/104'
+	mut restored := json2.decode[[]SavedTab](json2.encode(saved))!
+	last := restored.pop()
+	assert last.url == 'https://example.org/104'
+	assert closed_for_disk(restored) == restored
+}
