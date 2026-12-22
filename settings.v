@@ -221,7 +221,7 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		out << SettingEntry{'ai', 'AI Assistant', 'Provider', 'Run locally with Ollama or bring your own API key', 'ai_provider', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_endpoint', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'Model', 'Model name for the selected provider', 'ai_model', true}
-		out << SettingEntry{'ai', 'AI Assistant', 'API key', 'Optional for Ollama. Add a Bearer token if your server requires authentication.', 'ai_api_key', true}
+		out << SettingEntry{'ai', 'AI Assistant', 'API key', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_api_key', true}
 	}
 	out << SettingEntry{'ai', 'Agent / MCP', 'Enable MCP server', 'Lets Claude Code, Cursor, or Antigravity work in background tabs via antarjala --mcp', 'mcp_enabled', false}
 
@@ -706,7 +706,7 @@ fn setting_control(key string) voidptr {
 			line := hbox(6)
 			e := C.gtk_entry_new()
 			C.gtk_entry_set_visibility(e, 0)
-			C.gtk_entry_set_placeholder_text(e, cs(tr('API key (optional for Ollama)')))
+			C.gtk_entry_set_placeholder_text(e, cs(tr('API key')))
 			pack(line, e, true, 0)
 			b := flat_button('Save key')
 			pointer(b)
