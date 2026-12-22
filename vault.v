@@ -555,10 +555,38 @@ fn passwords_panel() {
 	add_class(head, 'head')
 	pack(app.panel, head, false, 0)
 	panel_list('Search passwords')
+	bar := hbox(6)
+	hibp_btn := icon_flat_button('Check breaches (HIBP)', 'shield-alert')
+	connect(hibp_btn, 'clicked', on_pw_hibp_check, unsafe { nil })
+	pack(bar, hibp_btn, false, 0)
+	pack(app.panel, bar, false, 0)
 	hint := label(fill('Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.', {}))
 	add_class(hint, 'sub')
 	C.gtk_label_set_line_wrap(hint, 1)
 	pack(app.panel, hint, false, 0)
+}
+
+fn on_pw_hibp_check(_ voidptr, _ voidptr) {
+	if !core_load() {
+		show_note('Install libantarjala_core.so for breach checks')
+		return
+	}
+	res := core_call('{"op":"vault_hibp_check"}')
+	obj := json2.decode[json2.Any](res) or {
+		show_note(res)
+		return
+	}.as_map()
+	err := (obj['error'] or { json2.Any('') }).str()
+	if err != '' {
+		show_note(err)
+		return
+	}
+	breached := (obj['breached'] or { json2.Any(0) }).int()
+	if breached > 0 {
+		show_note(fill('Found {n} breached passwords', {'n': breached.str()}))
+	} else {
+		show_note(tr('No breached passwords found'))
+	}
 }
 
 fn fill_passwords(text string) {

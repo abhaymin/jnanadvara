@@ -122,6 +122,18 @@ fn ago(at u64) string {
 }
 
 fn open_panel(which string) {
+	if which == 'ai' && app.settings.ai_docked {
+		close_panel()
+		app.ai_dock_open = !app.ai_dock_open
+		if app.ai_dock_open {
+			clear(app.ai_dock)
+			build_ai_ui(app.ai_dock, true)
+			C.gtk_widget_show_all(app.ai_dock)
+		} else {
+			C.gtk_widget_hide(app.ai_dock)
+		}
+		return
+	}
 	if visible(app.panel) && app.panel_open == which {
 		close_panel()
 		return
@@ -238,7 +250,54 @@ fn toggle_bookmark(id u64) {
 
 fn downloads_panel() {
 	panel_head('Downloads')
+	acts := hbox(6)
+	open_dir := icon_flat_button('Open folder', 'folder')
+	connect(open_dir, 'clicked', on_dl_open_folder, unsafe { nil })
+	pack(acts, open_dir, false, 0)
+	if app.downloads.any(it.done) {
+		clr := icon_flat_button('Clear completed', 'trash')
+		connect(clr, 'clicked', on_dl_clear_done, unsafe { nil })
+		pack(acts, clr, false, 0)
+	}
+	pack(app.panel, acts, false, 0)
 	panel_list('Search downloads')
+}
+
+fn on_dl_door(_ voidptr, _ voidptr) {
+	open_panel('downloads')
+}
+
+fn on_pw_door(_ voidptr, _ voidptr) {
+	open_panel('passwords')
+}
+
+fn on_dl_open_folder(_ voidptr, _ voidptr) {
+	dl := os.join_path(os.home_dir(), 'Downloads')
+	launch(dl)
+}
+
+fn on_dl_clear_done(_ voidptr, _ voidptr) {
+	app.downloads = app.downloads.filter(!it.done)
+	save_soon()
+	if app.panel_list != unsafe { nil } {
+		fill_list('')
+	}
+}
+
+fn on_dl_copy_link(b voidptr, _ voidptr) {
+	url := get_str(b, c'url')
+	if url == '' {
+		return
+	}
+	C.gtk_clipboard_set_text(clipboard(), cs(url), -1)
+	show_note(tr('Copied'))
+}
+
+fn on_dl_remove(b voidptr, _ voidptr) {
+	p := get_str(b, c'path')
+	app.downloads = app.downloads.filter(it.path != p)
+	save_soon()
+	C.gtk_widget_destroy(row_of(b))
 }
 
 fn icon_flat_button(text string, icon_name string) voidptr {
@@ -255,7 +314,7 @@ fn fill_downloads(text string) {
 	for d in app.downloads.reverse().filter(matches(text, it.path)) {
 		show := icon_flat_button('Show in Folder', 'folder')
 		r := C.gtk_list_box_row_new()
-		b := hbox(8)
+		b := hbox(6)
 		pack(b, drawn(if d.done { 'check' } else { 'alert' }, 14), false, 0)
 		col := vbox(1)
 		t := label(os.file_name(d.path))
@@ -266,7 +325,17 @@ fn fill_downloads(text string) {
 		add_class(sub, 'sub')
 		pack(col, sub, false, 0)
 		pack(b, col, true, 0)
+		if d.url != '' {
+			cp := icon_flat_button('Copy link', 'copy')
+			set_str(cp, c'url', d.url)
+			connect(cp, 'clicked', on_dl_copy_link, unsafe { nil })
+			pack(b, cp, false, 0)
+		}
 		pack(b, show, false, 0)
+		rm := icon_flat_button('Remove from list', 'trash')
+		set_str(rm, c'path', d.path)
+		connect(rm, 'clicked', on_dl_remove, unsafe { nil })
+		pack(b, rm, false, 0)
 		C.gtk_container_add(r, b)
 		C.gtk_container_add(app.panel_list, r)
 		set_str(r, c'path', d.path)
@@ -847,16 +916,59 @@ fn on_ai_copy(_ voidptr, _ voidptr) {
 	show_note(tr('Copied'))
 }
 
+fn on_ai_dock_toggle(_ voidptr, _ voidptr) {
+	app.settings.ai_docked = !app.settings.ai_docked
+	save_soon()
+	if app.settings.ai_docked {
+		close_panel()
+		app.ai_dock_open = true
+		clear(app.ai_dock)
+		build_ai_ui(app.ai_dock, true)
+		C.gtk_widget_show_all(app.ai_dock)
+	} else {
+		app.ai_dock_open = false
+		C.gtk_widget_hide(app.ai_dock)
+		open_panel('ai')
+	}
+}
+
+fn on_ai_dock_close(_ voidptr, _ voidptr) {
+	app.ai_dock_open = false
+	C.gtk_widget_hide(app.ai_dock)
+}
+
 fn ai_panel() {
-	panel_head('AI Assistant')
+	build_ai_ui(app.panel, false)
+}
+
+fn build_ai_ui(box voidptr, docked bool) {
+	line := hbox(6)
+	l := label(tr('AI Assistant'))
+	add_class(l, 'head')
+	pack(line, l, true, 0)
+	dock_btn := icon_button(if docked { 'panel-right-close' } else { 'sidebar-right' }, 14, 'peekx')
+	says(dock_btn, 'tooltip-text', if docked { 'Float panel' } else { 'Dock to side' })
+	connect(dock_btn, 'clicked', on_ai_dock_toggle, unsafe { nil })
+	pack(line, dock_btn, false, 0)
+	x := icon_button('close', 14, 'peekx')
+	connect(x, 'clicked', if docked { on_ai_dock_close } else { on_close_panel }, unsafe { nil })
+	pack(line, x, false, 0)
+	pack(box, line, false, 0)
 	if !app.settings.ai_enabled {
 		note := wrapped(tr('Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.'), 'setdesc')
-		pack(app.panel, note, false, 0)
+		pack(box, note, false, 0)
 		open_btn := flat_button('Open AI settings')
 		connect(open_btn, 'clicked', on_ai_open_settings, unsafe { nil })
-		pack(app.panel, open_btn, false, 0)
-		C.gtk_widget_show_all(app.panel)
+		pack(box, open_btn, false, 0)
+		C.gtk_widget_show_all(box)
 		return
+	}
+	if docked {
+		t := tab(active_id()) or { &Tab{} }
+		site := host(t.url).trim_string_left('www.')
+		ctx := label(if site != '' { site } else { tr('New tab') })
+		add_class(ctx, 'sub')
+		pack(box, ctx, false, 0)
 	}
 	acts := hbox(6)
 	sum_btn := flat_button('Summarize page')
@@ -868,7 +980,7 @@ fn ai_panel() {
 	tidy_btn := flat_button('Tidy tabs')
 	connect(tidy_btn, 'clicked', on_ai_tidy, unsafe { nil })
 	pack(acts, tidy_btn, false, 0)
-	pack(app.panel, acts, false, 0)
+	pack(box, acts, false, 0)
 	row := hbox(6)
 	entry := C.gtk_entry_new()
 	app.ai_entry = entry
@@ -878,19 +990,19 @@ fn ai_panel() {
 	ask_btn := flat_button('Ask')
 	connect(ask_btn, 'clicked', on_ai_ask, unsafe { nil })
 	pack(row, ask_btn, false, 0)
-	pack(app.panel, row, false, 0)
+	pack(box, row, false, 0)
 	out := C.gtk_label_new(c'')
 	app.ai_out = out
 	C.gtk_label_set_line_wrap(out, 1)
 	C.gtk_label_set_xalign(out, 0.0)
 	C.gtk_widget_set_valign(out, C.GTK_ALIGN_START)
-	pack(app.panel, scrolled(out), true, 0)
+	pack(box, scrolled(out), true, 0)
 	foot := hbox(6)
 	copy_btn := flat_button('Copy')
 	connect(copy_btn, 'clicked', on_ai_copy, unsafe { nil })
 	pack(foot, copy_btn, false, 0)
-	pack(app.panel, foot, false, 0)
-	C.gtk_widget_show_all(app.panel)
+	pack(box, foot, false, 0)
+	C.gtk_widget_show_all(box)
 	C.gtk_widget_grab_focus(entry)
 }
 

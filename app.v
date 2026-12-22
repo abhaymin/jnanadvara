@@ -188,6 +188,8 @@ mut:
 	popup           &Popup = unsafe { nil }
 	ext_bar         voidptr // pinned extensions' buttons beside the extensions door
 	ai_door         voidptr // AI assistant sparkles door
+	ai_dock         voidptr // persistent right-side docked AI chat pane
+	ai_dock_open    bool
 	ai_entry        voidptr
 	ai_out          voidptr
 	ext_strip       voidptr // and across the top, before +
@@ -366,6 +368,14 @@ fn build() {
 	part_name(ai_door, 'ai-door')
 	C.gtk_widget_set_no_show_all(ai_door, 1)
 	C.gtk_box_pack_end(foot, ai_door, 0, 0, 0)
+	pw_door := icon_button('key', 15, 'door')
+	says(pw_door, 'tooltip-text', 'Passwords')
+	part_name(pw_door, 'pw-door')
+	C.gtk_box_pack_end(foot, pw_door, 0, 0, 0)
+	dl_door := icon_button('download', 15, 'door')
+	says(dl_door, 'tooltip-text', 'Downloads')
+	part_name(dl_door, 'dl-door')
+	C.gtk_box_pack_end(foot, dl_door, 0, 0, 0)
 	app.ext_bar = hbox(2)
 	C.gtk_box_pack_end(foot, app.ext_bar, 0, 0, 0)
 	C.gtk_box_pack_end(side, foot, 0, 0, 0)
@@ -537,10 +547,17 @@ fn build() {
 	C.gtk_widget_set_no_show_all(app.offer, 1)
 	C.gtk_overlay_add_overlay(overlay, app.offer)
 
+	app.ai_dock = vbox(8)
+	add_class(app.ai_dock, 'panel')
+	C.gtk_widget_set_size_request(app.ai_dock, 340, -1)
+	C.gtk_widget_set_no_show_all(app.ai_dock, 1)
+	root_box := hbox(0)
+	pack(root_box, page_side, true, 0)
+	pack(root_box, app.ai_dock, false, 0)
 	app.frame = C.gtk_paned_new(C.GTK_ORIENTATION_HORIZONTAL)
 	add_class(app.frame, 'frame')
 	C.gtk_paned_pack1(app.frame, app.side, 0, 0)
-	C.gtk_paned_pack2(app.frame, page_side, 1, 0)
+	C.gtk_paned_pack2(app.frame, root_box, 1, 0)
 	C.gtk_container_add(window, app.frame)
 
 	// Favicons are kept by WebKit; it has to be told where before any page exists.
@@ -574,6 +591,8 @@ fn build() {
 	connect(door, 'clicked', on_door, unsafe { nil })
 	connect(ext_door, 'clicked', on_ext_door, unsafe { nil })
 	connect(ai_door, 'clicked', on_ai_door, unsafe { nil })
+	connect(pw_door, 'clicked', on_pw_door, unsafe { nil })
+	connect(dl_door, 'clicked', on_dl_door, unsafe { nil })
 	connect(app.frame, 'notify::position', on_frame_moved, unsafe { nil })
 	connect(offer_no, 'clicked', on_offer_no, unsafe { nil })
 	connect(app.offer_yes, 'clicked', on_offer_yes, unsafe { nil })

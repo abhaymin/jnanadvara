@@ -109,6 +109,7 @@ mut:
 	mcp_enabled             bool
 	mcp_allow_interact      bool
 	ai_enabled              bool
+	ai_docked               bool   = true
 	ai_provider             string = 'ollama'
 	ai_endpoint             string = 'http://127.0.0.1:11434'
 	ai_model                string = 'llama3.2'
