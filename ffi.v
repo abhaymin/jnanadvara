@@ -69,6 +69,7 @@ fn C.g_object_ref(obj voidptr) voidptr
 fn C.g_object_unref(obj voidptr)
 fn C.g_strdup(s &char) &char
 fn C.g_free(p voidptr)
+fn C.g_strdup(s &char) &char
 fn C.g_list_free(l &C.GList)
 fn C.g_timeout_add(ms u32, f voidptr, data voidptr) u32
 fn C.g_timeout_add_seconds(s u32, f voidptr, data voidptr) u32
@@ -86,6 +87,9 @@ fn C.g_app_info_launch_default_for_uri(uri &char, ctx voidptr, err voidptr) int
 // GDK, cairo
 fn C.gdk_screen_get_default() voidptr
 fn C.gdk_screen_get_rgba_visual(s voidptr) voidptr
+fn C.gtk_style_context_reset_widgets(screen voidptr)
+fn C.dlopen(filename &char, flags int) voidptr
+fn C.dlsym(handle voidptr, symbol &char) voidptr
 fn C.gdk_set_allowed_backends(backends &char)
 fn C.gdk_atom_intern(name &char, only_if_exists int) voidptr
 fn C.gdk_property_change(w voidptr, property voidptr, kind voidptr, format int, mode int, data voidptr, n int)
@@ -199,6 +203,7 @@ fn C.gtk_container_get_children(c voidptr) &C.GList
 fn C.gtk_box_new(orientation int, spacing int) voidptr
 fn C.gtk_box_pack_start(b voidptr, w voidptr, expand int, fill int, padding u32)
 fn C.gtk_box_pack_end(b voidptr, w voidptr, expand int, fill int, padding u32)
+fn C.gtk_orientable_set_orientation(o voidptr, orientation int)
 fn C.gtk_event_box_new() voidptr
 fn C.gtk_event_box_set_visible_window(b voidptr, on int)
 fn C.gtk_button_new() voidptr
@@ -293,6 +298,9 @@ fn C.gtk_clipboard_wait_for_text(c voidptr) &char
 // WebKit
 fn C.webkit_web_context_get_default() voidptr
 fn C.webkit_web_context_new_ephemeral() voidptr
+fn C.webkit_web_context_new_with_website_data_manager(m voidptr) voidptr
+fn C.webkit_website_data_manager_new(first_prop &char, args ...voidptr) voidptr
+fn C.gtk_window_present(w voidptr)
 fn C.webkit_web_context_set_favicon_database_directory(c voidptr, path &char)
 fn C.webkit_web_context_get_favicon_database(c voidptr) voidptr
 fn C.webkit_web_context_get_website_data_manager(c voidptr) voidptr

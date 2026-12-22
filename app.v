@@ -72,11 +72,21 @@ mut:
 	frame           voidptr
 	side            voidptr // an event box holding box.side, so it can be told the pointer left
 	side_box        voidptr
+	side_drag       voidptr
+	side_band       voidptr
+	side_lights     voidptr
+	side_helm       voidptr
+	side_toggle     voidptr
+	side_expand     voidptr
+	side_toggle_rtl bool
+	newtab_words    voidptr
+	newtab_line     voidptr
+	foot            voidptr
 	page_side       voidptr
 	hall            voidptr // under the strip: the sheet, and over it the column when it hides
 	sheet           voidptr // the page's card, or edge to edge its plain box
 	stage           voidptr
-	edge            voidptr // the 6 px strip that brings a hidden column back
+	edge            voidptr // the 8 px strip that brings a hidden column back
 	newtab          voidptr
 	pin_drop        voidptr // "Drop here to pin", while a tab is carried and there are no pins
 	pins            voidptr
@@ -114,6 +124,9 @@ mut:
 	float_win       voidptr
 	context         voidptr
 	private_context voidptr
+	space_contexts  map[int]voidptr
+	addrbar         voidptr
+	addrbar_label   voidptr
 	shield_filter   voidptr
 	spaces          []&Space
 	space           int
@@ -174,12 +187,16 @@ mut:
 	ext_done        chan Fetched
 	popup           &Popup = unsafe { nil }
 	ext_bar         voidptr // pinned extensions' buttons beside the extensions door
+	ai_door         voidptr // AI assistant sparkles door
+	ai_entry        voidptr
+	ai_out          voidptr
 	ext_strip       voidptr // and across the top, before +
 	set_page        voidptr // Settings' page, in the stack once it was first shown
 	set_nav         voidptr
 	set_body        voidptr
 	set_find        voidptr
 	set_section     string
+	core            CoreLib
 	set_soon        bool
 	store_bar       voidptr // over an extension's store page, its Add to Jñānadvāra
 	store_key       string  // what the store bar shows now
@@ -249,13 +266,46 @@ fn build() {
 	C.gtk_container_add(app.side, side)
 	C.gtk_widget_add_events(app.side, C.GDK_LEAVE_NOTIFY_MASK)
 	drag := C.gtk_event_box_new()
+	app.side_drag = drag
 	add_class(drag, 'drag')
 	band := hbox(0)
-	pack(band, lights(), false, 0)
-	pack(band, helm(), false, 0)
+	app.side_band = band
+	app.side_lights = lights()
+	pack(band, app.side_lights, false, 0)
+	app.side_helm = helm()
+	pack(band, app.side_helm, false, 0)
+	side_toggle := icon_button('sidebar', 15, 'door')
+	app.side_toggle = side_toggle
+	add_class(side_toggle, 'helm')
+	says(side_toggle, 'tooltip-text', 'Collapse sidebar')
+	part_name(side_toggle, 'side-toggle')
+	C.gtk_widget_set_valign(side_toggle, C.GTK_ALIGN_CENTER)
+	connect(side_toggle, 'clicked', on_side_toggle, unsafe { nil })
+	pack(band, side_toggle, false, 0)
 	C.gtk_container_add(drag, band)
 	C.gtk_widget_set_size_request(drag, -1, 52)
 	pack(side, drag, false, 0)
+	side_expand := icon_button('sidebar', 15, 'door')
+	app.side_expand = side_expand
+	add_class(side_expand, 'expand')
+	says(side_expand, 'tooltip-text', 'Expand sidebar')
+	C.gtk_widget_set_halign(side_expand, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_no_show_all(side_expand, 1)
+	connect(side_expand, 'clicked', on_side_toggle, unsafe { nil })
+	pack(side, side_expand, false, 0)
+	addrbar := C.gtk_button_new()
+	app.addrbar = addrbar
+	add_class(addrbar, 'addrbar')
+	C.gtk_widget_set_can_focus(addrbar, 0)
+	addrbar_line := hbox(6)
+	pack(addrbar_line, drawn('lock', 12), false, 0)
+	addrbar_label := title_label('Search or enter address')
+	app.addrbar_label = addrbar_label
+	pack(addrbar_line, addrbar_label, true, 0)
+	C.gtk_container_add(addrbar, addrbar_line)
+	C.gtk_widget_set_no_show_all(addrbar, 1)
+	connect(addrbar, 'clicked', on_addrbar, unsafe { nil })
+	pack(side, addrbar, false, 0)
 	app.pins = C.gtk_flow_box_new()
 	add_class(app.pins, 'pins')
 	C.gtk_flow_box_set_selection_mode(app.pins, C.GTK_SELECTION_NONE)
@@ -279,8 +329,10 @@ fn build() {
 	part_name(newtab, 'newtab')
 	C.gtk_widget_set_can_focus(newtab, 0)
 	newtab_line := hbox(10)
+	app.newtab_line = newtab_line
 	pack(newtab_line, drawn('plus', 12), false, 0)
 	newtab_words := label('')
+	app.newtab_words = newtab_words
 	says(newtab_words, 'label', 'New tab')
 	pack(newtab_line, newtab_words, false, 0)
 	C.gtk_widget_set_halign(newtab_line, C.GTK_ALIGN_START)
@@ -295,6 +347,7 @@ fn build() {
 	C.gtk_widget_set_no_show_all(app.pill, 1)
 	pack(side, app.pill, false, 0)
 	foot := hbox(0)
+	app.foot = foot
 	add_class(foot, 'foot')
 	door := icon_button('settings', 15, 'door')
 	says(door, 'tooltip-text', 'Settings')
@@ -307,6 +360,12 @@ fn build() {
 	says(ext_door, 'tooltip-text', 'Extensions')
 	part_name(ext_door, 'ext-door')
 	C.gtk_box_pack_end(foot, ext_door, 0, 0, 0)
+	ai_door := icon_button('sparkles', 15, 'door')
+	app.ai_door = ai_door
+	says(ai_door, 'tooltip-text', 'AI Assistant')
+	part_name(ai_door, 'ai-door')
+	C.gtk_widget_set_no_show_all(ai_door, 1)
+	C.gtk_box_pack_end(foot, ai_door, 0, 0, 0)
 	app.ext_bar = hbox(2)
 	C.gtk_box_pack_end(foot, app.ext_bar, 0, 0, 0)
 	C.gtk_box_pack_end(side, foot, 0, 0, 0)
@@ -396,12 +455,18 @@ fn build() {
 	C.gtk_widget_set_no_show_all(app.peek_card, 1)
 	C.gtk_overlay_add_overlay(overlay, app.peek_card)
 
-	// With side_hides, the strip at the window's edge that brings the column back.
+	// With side_hides or folded, the strip at the window's edge that brings the column back.
 	app.edge = C.gtk_event_box_new()
 	C.gtk_event_box_set_visible_window(app.edge, 0)
-	C.gtk_widget_set_size_request(app.edge, 6, -1)
+	add_class(app.edge, 'edge')
+	C.gtk_widget_set_size_request(app.edge, 8, -1)
 	C.gtk_widget_set_halign(app.edge, C.GTK_ALIGN_START)
-	C.gtk_widget_add_events(app.edge, C.GDK_ENTER_NOTIFY_MASK)
+	edge_pill := C.gtk_label_new(c'')
+	add_class(edge_pill, 'edge-pill')
+	C.gtk_widget_set_halign(edge_pill, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_valign(edge_pill, C.GTK_ALIGN_CENTER)
+	C.gtk_container_add(app.edge, edge_pill)
+	C.gtk_widget_add_events(app.edge, C.GDK_ENTER_NOTIFY_MASK | C.GDK_BUTTON_PRESS_MASK)
 	C.gtk_widget_set_no_show_all(app.edge, 1)
 	C.gtk_overlay_add_overlay(app.hall, app.edge)
 
@@ -502,11 +567,13 @@ fn build() {
 	connect(peek_keep, 'clicked', on_peek_keep, unsafe { nil })
 	connect(peek_shut, 'clicked', on_peek_shut, unsafe { nil })
 	connect(app.edge, 'enter-notify-event', on_edge, unsafe { nil })
+	connect(app.edge, 'button-press-event', on_edge, unsafe { nil })
 	connect(app.side, 'leave-notify-event', on_side_leave, unsafe { nil })
 	connect(app.rows, 'row-activated', on_row_activated, unsafe { nil })
 	connect(app.rows, 'button-press-event', on_rows_press, unsafe { nil })
 	connect(door, 'clicked', on_door, unsafe { nil })
 	connect(ext_door, 'clicked', on_ext_door, unsafe { nil })
+	connect(ai_door, 'clicked', on_ai_door, unsafe { nil })
 	connect(app.frame, 'notify::position', on_frame_moved, unsafe { nil })
 	connect(offer_no, 'clicked', on_offer_no, unsafe { nil })
 	connect(app.offer_yes, 'clicked', on_offer_yes, unsafe { nil })
@@ -667,7 +734,7 @@ fn on_rows_press(lb voidptr, ev voidptr, _ voidptr) int {
 
 // The divider is the column's width on the left; on the right, the page's.
 fn on_frame_moved(p voidptr, _ voidptr, _ voidptr) {
-	if C.gtk_widget_get_parent(app.side) != p {
+	if C.gtk_widget_get_parent(app.side) != p || app.settings.side_compact {
 		return
 	}
 	right := side_at_end()
@@ -865,6 +932,8 @@ fn apply_theme() {
 	} else {
 		C.gtk_style_context_remove_class(ctx, c'dark')
 	}
+	// Flush cached dark/light widget colors immediately (prevents white-on-white labels after dark->light).
+	C.gtk_style_context_reset_widgets(C.gdk_screen_get_default())
 	dusk_all()
 }
 
@@ -872,10 +941,39 @@ fn apply_theme() {
 // and colours, the places a carried tab can be let go, the peek, the tiles, a column on the right.
 fn more_css() string {
 	mut css := '
-.lights { padding: 0 0 0 16px; }
-box.helm { margin-left: 11px; }
+.lights { padding: 0 0 0 12px; }
+box.helm { margin-left: 6px; }
 .strip box.helm { margin-left: 4px; }
+button.door.helm { min-width: 24px; min-height: 24px; }
 button.door.helm:hover { color: @ink; }
+button.door.pinned { background-color: @wash; color: @ink; }
+button.door.expand { min-width: 36px; min-height: 28px; margin: 2px 0 8px 0; border-radius: 8px; }
+button.door.expand:hover { color: @ink; }
+.edge-pill { min-width: 3px; min-height: 36px; border-radius: 99px; background-color: alpha(@muted, 0.30); }
+.edge:hover .edge-pill { background-color: alpha(@ink, 0.55); }
+.side.compact .drag { min-height: 30px; }
+.side.compact .lights { padding: 0; }
+.side.compact button.light { min-width: 10px; min-height: 10px; margin: 0 3px; }
+.side.compact .pins { padding: 0 0 6px 0; }
+.side.compact .pins flowboxchild { margin: 0 0 4px 0; }
+.side.compact button.pin { min-width: 36px; min-height: 34px; border-radius: 9px; background-color: alpha(@ink, 0.055); }
+.side.compact button.pin.live { background-color: @wash; }
+.side.compact button.pin:hover { background-color: @wash; }
+.carded button.pin { background-color: alpha(@ink, 0.055); }
+.carded button.pin:hover, .carded button.pin.live { background-color: @wash; }
+button.addrbar {
+  margin: 0 10px 8px 10px; padding: 0 9px; min-height: 30px; border-radius: 8px;
+  border: 1px solid @hairline; box-shadow: none; background-image: none;
+  background-color: @hover; color: @ink; font-size: 12px;
+}
+button.addrbar:hover { border-color: @muted; }
+.carded button.addrbar { background-color: @ground; }
+label.gbar { min-width: 3px; min-height: 14px; border-radius: 2px; font-size: 1px; padding: 0; }
+.side.compact .rows row.row { margin: 0 8px 3px 8px; padding: 0; min-height: 34px; }
+.side.compact .rows row.group { margin: 2px 8px; padding: 0; min-height: 18px; }
+.side.compact button.newtab { margin: 0 8px; padding: 0; min-width: 36px; min-height: 30px; }
+.side.compact .foot { padding: 6px 0 8px 0; }
+.side.compact button.door { min-width: 28px; min-height: 28px; margin: 2px 0; }
 .rows row.group {
   min-height: 24px; margin: 6px 10px 2px 10px; padding: 0 7px 0 11px;
   border-radius: 9px; color: @muted; outline: none;
@@ -992,16 +1090,19 @@ button.swatch {
   min-height: 28px; padding: 0 9px; border: none; border-radius: 8px; box-shadow: none;
   background: none; color: @setmuted; font-size: 13px;
 }
+.setnav button.section label { color: @setmuted; }
 .setnav button.section:hover { background-color: @wash; color: @ink; }
+.setnav button.section:hover label { color: @ink; }
 .setnav button.section.on { background-color: @hairline; color: @ink; font-weight: 500; }
+.setnav button.section.on label { color: @ink; font-weight: 500; }
 .setbody { color: @ink; }
-.setbody label.sethead { font-size: 17px; font-weight: 600; }
+.setbody label.sethead { font-size: 17px; font-weight: 600; color: @ink; }
 .setbody label.sethint { font-size: 13px; color: @setmuted; }
 .setbody label.setgroup { font-size: 12px; font-weight: 600; color: @setmuted; padding: 0 2px; }
 .setbody .setbox { border: 1px solid @hairline; border-radius: 12px; background-color: @hover; }
 .setbody .setrow { padding: 12px 14px; }
 .setbody .setrow.divided { border-bottom: 1px solid @hairline; }
-.setbody label.settitle { font-size: 13px; font-weight: 500; }
+.setbody label.settitle { font-size: 13px; font-weight: 500; color: @ink; }
 .setbody label.setdesc { font-size: 12px; color: @setmuted; }
 .setbody flowboxchild { padding: 0; background: none; outline: none; }
 .setbody button.pick, .setbody button.act {
@@ -1072,7 +1173,7 @@ button.swatch {
 	}
 	for i, c in group_colours {
 		css += 'label.dot.c${i} { background-color: ${c}; }\n'
-		css += '.rows row.row.g${i} { box-shadow: inset 3px 0 0 ${c}; }\n'
+		css += 'label.gbar.g${i} { background-color: ${c}; }\n'
 		css += 'button.chip.g${i} { box-shadow: inset 0 -3px 0 ${c}; }\n'
 	}
 	return css
@@ -1201,6 +1302,7 @@ fn on_window_state(_ voidptr, ev &C.GdkEventWindowState, _ voidptr) int {
 	full := ev.new_window_state & int(C.GDK_WINDOW_STATE_FULLSCREEN) != 0
 	if full != app.full {
 		app.full = full
+		place_side()
 		apply_card()
 	}
 	return 0
@@ -1246,10 +1348,10 @@ fn side_at_end() bool {
 	return (app.settings.side_position == 'right') != right_to_left()
 }
 
-// The column hides until the pointer is at the window's edge (side layout, unfolded).
+// The column hides until the pointer is at the window's edge (side layout, folded or auto-hide).
 fn side_hidden() bool {
 	s := app.settings
-	return s.side_hides && s.layout != 'top' && !s.folded
+	return (s.side_hides || s.folded) && s.layout != 'top' && !app.full
 }
 
 // The column left or right of the page in the frame, or, hidden, over the page in
@@ -1258,6 +1360,7 @@ fn place_side() {
 	s := app.settings
 	hides := side_hidden()
 	right := side_at_end()
+	compact := s.side_compact && !hides
 	key := '${hides} ${right}'
 	if key != app.side_key {
 		app.side_key = key
@@ -1287,16 +1390,64 @@ fn place_side() {
 		set_class(app.side_box, 'right', right)
 		set_class(app.side, 'over', hides)
 	}
-	C.gtk_widget_set_size_request(app.side, if hides { s.side_width } else { -1 }, -1)
-	C.gtk_widget_set_visible(app.side, gb(s.layout != 'top' && !s.folded && !hides))
+	set_class(app.side_box, 'compact', compact)
+	C.gtk_widget_set_size_request(app.side_box, if compact { 56 } else { 176 }, -1)
+	C.gtk_widget_set_size_request(app.side_drag, -1, if compact { 30 } else { 52 })
+	C.gtk_widget_set_halign(app.side_band, if compact { C.GTK_ALIGN_CENTER } else { C.GTK_ALIGN_FILL })
+	C.gtk_widget_set_visible(app.side_helm, gb(!compact))
+	C.gtk_widget_set_visible(app.side_toggle, gb(!compact))
+	if compact {
+		reveal(app.side_expand)
+	} else {
+		C.gtk_widget_hide(app.side_expand)
+	}
+	if app.settings.show_address_bar && !compact {
+		reveal(app.addrbar)
+	} else {
+		C.gtk_widget_hide(app.addrbar)
+	}
+	if app.ai_door != unsafe { nil } {
+		if app.settings.ai_enabled {
+			reveal(app.ai_door)
+		} else {
+			C.gtk_widget_hide(app.ai_door)
+		}
+	}
+	C.gtk_widget_set_halign(app.pins, if compact { C.GTK_ALIGN_CENTER } else { C.GTK_ALIGN_FILL })
+	C.gtk_flow_box_set_max_children_per_line(app.pins, if compact { u32(1) } else { u32(8) })
+	C.gtk_widget_set_visible(app.newtab_words, gb(!compact))
+	C.gtk_widget_set_halign(app.newtab_line, if compact { C.GTK_ALIGN_CENTER } else { C.GTK_ALIGN_START })
+	C.gtk_widget_set_visible(app.space_label, gb(!compact))
+	orient := if compact { C.GTK_ORIENTATION_VERTICAL } else { C.GTK_ORIENTATION_HORIZONTAL }
+	C.gtk_orientable_set_orientation(app.foot, orient)
+	C.gtk_orientable_set_orientation(app.ext_bar, orient)
+	C.gtk_widget_set_halign(app.foot, if compact { C.GTK_ALIGN_CENTER } else { C.GTK_ALIGN_FILL })
+	if right != app.side_toggle_rtl {
+		app.side_toggle_rtl = right
+		clear(app.side_toggle)
+		C.gtk_container_add(app.side_toggle, drawn(if right { 'sidebar-right' } else { 'sidebar' }, 15))
+		clear(app.side_expand)
+		C.gtk_container_add(app.side_expand, drawn(if right { 'sidebar-right' } else { 'sidebar' }, 15))
+		C.gtk_widget_show_all(app.side_toggle)
+		if compact {
+			C.gtk_widget_show_all(app.side_expand)
+		}
+	}
+	set_class(app.side_toggle, 'pinned', hides)
+	says(app.side_toggle, 'tooltip-text', if hides { 'Keep sidebar open' } else { 'Collapse sidebar' })
+	C.gtk_widget_set_size_request(app.side, if hides { s.side_width } else if compact { 56 } else { -1 }, -1)
+	C.gtk_widget_set_visible(app.side, gb(s.layout != 'top' && !hides))
 	C.gtk_widget_set_visible(app.edge, gb(hides))
+	if hides {
+		reveal(app.edge)
+	}
 }
 
 fn place_divider() {
 	if C.gtk_widget_get_parent(app.side) != app.frame {
 		return
 	}
-	w := app.settings.side_width
+	w := if app.settings.side_compact { 56 } else { app.settings.side_width }
 	if !side_at_end() {
 		C.gtk_paned_set_position(app.frame, w)
 		return
@@ -1333,6 +1484,31 @@ fn toggle_fold() {
 	app.settings.folded = !app.settings.folded
 	apply_layout()
 	save_soon()
+}
+
+fn toggle_compact_side() {
+	if app.settings.layout == 'top' {
+		return
+	}
+	app.settings.side_compact = !app.settings.side_compact
+	app.settings.folded = false
+	apply_layout()
+	save_soon()
+}
+
+fn on_side_toggle(_ voidptr, _ voidptr) {
+	if app.settings.folded || app.settings.side_hides {
+		app.settings.folded = false
+		app.settings.side_hides = false
+	} else {
+		app.settings.side_compact = !app.settings.side_compact
+	}
+	apply_layout()
+	save_soon()
+}
+
+fn on_addrbar(_ voidptr, _ voidptr) {
+	field_open(.address)
 }
 
 struct Line {
@@ -1452,6 +1628,17 @@ fn render() {
 	}
 
 	C.gtk_label_set_text(app.space_label, cs(if app.spaces.len > 1 { s.name } else { '' }))
+	if app.addrbar_label != unsafe { nil } {
+		t := tab(active_id()) or { &Tab{} }
+		addr_text := if t.url == '' {
+			tr('Search or enter address')
+		} else if t.url == settings_url {
+			tr('Settings')
+		} else {
+			bare(t.url)
+		}
+		C.gtk_label_set_text(app.addrbar_label, cs(addr_text))
+	}
 	// A group's new name is typed where its name was.
 	if app.editing != 0 || app.addressing != 0 {
 		if app.name_entry != unsafe { nil } {
@@ -1510,23 +1697,44 @@ fn tab_row(l Line, colour int) voidptr {
 	}
 	set_id(row, l.id)
 	part_name(row, 'row ${l.part()}')
+	C.gtk_widget_set_tooltip_text(row, cs(l.name))
 	C.gtk_widget_set_can_focus(row, 0)
 	hold := C.gtk_event_box_new()
 	C.gtk_event_box_set_visible_window(hold, 0)
-	line := hbox(8)
-	pack(line, mark(l), false, 0)
-	pack(line, if app.addressing == l.id { address_entry() } else { title_label(l.name) }, true, 0)
-	if l.split {
-		beside := drawn('split', 12)
-		add_class(beside, 'beside')
-		pack(line, beside, false, 0)
+	if app.settings.side_compact && !side_hidden() {
+		line := hbox(4)
+		C.gtk_widget_set_halign(line, C.GTK_ALIGN_CENTER)
+		C.gtk_widget_set_valign(line, C.GTK_ALIGN_CENTER)
+		if l.group != 0 && colour != 0 {
+			bar := C.gtk_label_new(c'')
+			add_class(bar, 'gbar', 'g${colour}')
+			C.gtk_widget_set_valign(bar, C.GTK_ALIGN_CENTER)
+			pack(line, bar, false, 0)
+		}
+		pack(line, mark(l), false, 0)
+		C.gtk_container_add(hold, line)
+	} else {
+		line := hbox(8)
+		if l.group != 0 && colour != 0 {
+			bar := C.gtk_label_new(c'')
+			add_class(bar, 'gbar', 'g${colour}')
+			C.gtk_widget_set_valign(bar, C.GTK_ALIGN_CENTER)
+			pack(line, bar, false, 0)
+		}
+		pack(line, mark(l), false, 0)
+		pack(line, if app.addressing == l.id { address_entry() } else { title_label(l.name) }, true, 0)
+		if l.split {
+			beside := drawn('split', 12)
+			add_class(beside, 'beside')
+			pack(line, beside, false, 0)
+		}
+		x := icon_button('close', 9, 'x')
+		set_id(x, l.id)
+		part_name(x, 'close ${l.part()}')
+		connect(x, 'clicked', on_tab_x, unsafe { nil })
+		pack(line, x, false, 0)
+		C.gtk_container_add(hold, line)
 	}
-	x := icon_button('close', 9, 'x')
-	set_id(x, l.id)
-	part_name(x, 'close ${l.part()}')
-	connect(x, 'clicked', on_tab_x, unsafe { nil })
-	pack(line, x, false, 0)
-	C.gtk_container_add(hold, line)
 	C.gtk_container_add(row, hold)
 	drag_source(hold, l.id)
 	connect(hold, 'button-press-event', on_tab_press, unsafe { nil })

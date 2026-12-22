@@ -3,6 +3,7 @@
 module main
 
 import os
+import x.json2
 
 fn close_panel() {
 	C.gtk_widget_hide(app.panel)
@@ -134,6 +135,7 @@ fn open_panel(which string) {
 		'downloads' { downloads_panel() }
 		'passwords' { passwords_panel() }
 		'hidden' { hidden_panel() }
+		'ai' { ai_panel() }
 		else { return }
 	}
 	reveal(app.panel)
@@ -239,11 +241,34 @@ fn downloads_panel() {
 	panel_list('Search downloads')
 }
 
+fn icon_flat_button(text string, icon_name string) voidptr {
+	b := C.gtk_button_new()
+	C.gtk_button_set_relief(b, C.GTK_RELIEF_NONE)
+	box := hbox(5)
+	pack(box, drawn(icon_name, 13), false, 0)
+	pack(box, label(tr(text)), false, 0)
+	C.gtk_container_add(b, box)
+	return b
+}
+
 fn fill_downloads(text string) {
 	for d in app.downloads.reverse().filter(matches(text, it.path)) {
-		show := C.gtk_button_new_with_label(cs(tr('Show in Folder')))
-		r := list_line(os.file_name(d.path), '${tr(if d.done { 'Done' } else { 'Stopped' })} · ${host(d.url)}',
-			[show])
+		show := icon_flat_button('Show in Folder', 'folder')
+		r := C.gtk_list_box_row_new()
+		b := hbox(8)
+		pack(b, drawn(if d.done { 'check' } else { 'alert' }, 14), false, 0)
+		col := vbox(1)
+		t := label(os.file_name(d.path))
+		C.gtk_label_set_ellipsize(t, C.PANGO_ELLIPSIZE_END)
+		pack(col, t, false, 0)
+		sub := label('${tr(if d.done { 'Done' } else { 'Stopped' })} · ${host(d.url)}')
+		C.gtk_label_set_ellipsize(sub, C.PANGO_ELLIPSIZE_MIDDLE)
+		add_class(sub, 'sub')
+		pack(col, sub, false, 0)
+		pack(b, col, true, 0)
+		pack(b, show, false, 0)
+		C.gtk_container_add(r, b)
+		C.gtk_container_add(app.panel_list, r)
 		set_str(r, c'path', d.path)
 		set_str(show, c'path', os.dir(d.path))
 		connect(show, 'clicked', on_show_folder, unsafe { nil })
@@ -399,9 +424,48 @@ fn set_setting(key string, v string) {
 		'wall_behind' { app.settings.wall_behind = on }
 		'side_position' { app.settings.side_position = v }
 		'side_hides' { app.settings.side_hides = on }
+		'side_compact' { app.settings.side_compact = on }
+		'show_address_bar' { app.settings.show_address_bar = on }
+		'space_containers' { app.settings.space_containers = on }
+		'sync_mode' { app.settings.sync_mode = v }
+		'sync_folder' { app.settings.sync_folder = v.trim_space() }
+		'sync_webdav_url' { app.settings.sync_webdav_url = v.trim_space().trim_right('/') }
+		'sync_webdav_user' { app.settings.sync_webdav_user = v.trim_space() }
+		'sync_oauth_client_id' { app.settings.sync_oauth_client_id = v.trim_space() }
+		'sync_nas_host' { app.settings.sync_nas_host = v.trim_space() }
+		'sync_nas_port' { app.settings.sync_nas_port = if v.trim_space().is_int() { v.trim_space().u16() } else { 0 } }
+		'sync_nas_user' { app.settings.sync_nas_user = v.trim_space() }
+		'sync_nas_share' { app.settings.sync_nas_share = v.trim_space() }
+		'sync_nas_path' { app.settings.sync_nas_path = v.trim_space() }
+		'sync_ssh_key' { app.settings.sync_ssh_key = v.trim_space() }
+		'sync_ftp_tls' { app.settings.sync_ftp_tls = on }
+		'sync_interval_minutes' { app.settings.sync_interval_minutes = if v.is_int() { v.u32() } else { 15 } }
+		'sync_include_vault' { app.settings.sync_include_vault = on }
+		'ai_enabled' { app.settings.ai_enabled = on }
+		'ai_provider' { app.settings.ai_provider = v }
+		'ai_endpoint' { app.settings.ai_endpoint = v.trim_space().trim_right('/') }
+		'ai_model' { app.settings.ai_model = v.trim_space() }
+		'mcp_enabled' { app.settings.mcp_enabled = on }
 		'hide_new_tab_row' { app.settings.hide_new_tab_row = on }
 		'tiles' { app.settings.tiles = on }
 		'page_card' { app.settings.page_card = v == 'card' }
+		'text_size' { app.settings.text_size = v }
+		'easy_read' { app.settings.easy_read = on }
+		'calm' { app.settings.calm = on }
+		'password_saving' { app.settings.password_saving = v }
+		'vault_lock_minutes' { app.settings.vault_lock_minutes = if v.is_int() { v.u32() } else { 15 } }
+		'vault_clipboard_seconds' { app.settings.vault_clipboard_seconds = if v.is_int() { v.u32() } else { 30 } }
+		'vault_require_https' { app.settings.vault_require_https = on }
+		'bitwarden_server' {
+			clean := v.trim_space().trim_right('/')
+			if clean.starts_with('https://') || clean.starts_with('http://127.0.0.1') || clean.starts_with('http://localhost') {
+				app.settings.bitwarden_server = clean
+			} else {
+				show_note('Server URL must start with https://')
+			}
+		}
+		'bitwarden_email' { app.settings.bitwarden_email = v.trim_space() }
+		'bitwarden_ca_pem' { app.settings.bitwarden_ca_pem = v.trim_space() }
 		'passwords' {
 			app.settings.passwords = v
 			ext_rewire()
@@ -760,4 +824,122 @@ fn on_pill_done(_ voidptr) int {
 fn on_download_failed(_ voidptr, err &C.GError, _ voidptr) {
 	show_note(fill('Download stopped: {why}', {'why': vstr(err.message)}))
 	C.gtk_widget_hide(app.pill)
+}
+
+fn on_ai_door(_ voidptr, _ voidptr) {
+	open_panel('ai')
+}
+
+fn ai_panel() {
+	panel_head('AI Assistant')
+	acts := hbox(6)
+	sum_btn := flat_button('Summarize page')
+	connect(sum_btn, 'clicked', on_ai_summarize, unsafe { nil })
+	pack(acts, sum_btn, false, 0)
+	tidy_btn := flat_button('Tidy tabs')
+	connect(tidy_btn, 'clicked', on_ai_tidy, unsafe { nil })
+	pack(acts, tidy_btn, false, 0)
+	pack(app.panel, acts, false, 0)
+	row := hbox(6)
+	entry := C.gtk_entry_new()
+	app.ai_entry = entry
+	C.gtk_entry_set_placeholder_text(entry, cs(tr('Ask about this page…')))
+	pack(row, entry, true, 0)
+	ask_btn := flat_button('Ask')
+	connect(ask_btn, 'clicked', on_ai_ask, unsafe { nil })
+	pack(row, ask_btn, false, 0)
+	pack(app.panel, row, false, 0)
+	out := C.gtk_label_new(c'')
+	app.ai_out = out
+	C.gtk_label_set_line_wrap(out, 1)
+	C.gtk_label_set_xalign(out, 0.0)
+	pack(app.panel, out, false, 0)
+	C.gtk_widget_show_all(app.panel)
+}
+
+fn ai_set_output(text string) {
+	if app.ai_out != unsafe { nil } {
+		C.gtk_label_set_text(app.ai_out, cs(text))
+	}
+}
+
+fn ai_extract_answer(raw string) string {
+	obj := json2.decode[json2.Any](raw) or { return raw }.as_map()
+	ans := (obj['answer'] or { json2.Any('') }).str()
+	if ans != '' {
+		return ans
+	}
+	err := (obj['error'] or { json2.Any('') }).str()
+	return if err != '' { err } else { raw }
+}
+
+fn on_ai_summarize(_ voidptr, _ voidptr) {
+	if !core_load() {
+		ai_set_output('Install libantarjala_core.so for AI assistant')
+		return
+	}
+	t := tab(active_id()) or { return }
+	if t.url == '' || t.url.starts_with('search://') {
+		ai_set_output(tr('No open web tabs to tidy'))
+		return
+	}
+	req := json2.encode({
+		'op':    'ai_summarize'
+		'title': t.title
+		'url':   t.url
+		'text':  '${t.title}\n${t.url}'
+	})
+	ai_set_output(ai_extract_answer(core_call(req)))
+}
+
+fn on_ai_ask(_ voidptr, _ voidptr) {
+	if !core_load() {
+		ai_set_output('Install libantarjala_core.so for AI assistant')
+		return
+	}
+	q := if app.ai_entry == unsafe { nil } { '' } else { entry_text(app.ai_entry).trim_space() }
+	if q == '' {
+		return
+	}
+	t := tab(active_id()) or { &Tab{} }
+	pages := if t.url != '' && !t.url.starts_with('search://') {
+		json2.encode([{'title': t.title, 'url': t.url, 'text': '${t.title}\n${t.url}'}])
+	} else {
+		'[]'
+	}
+	req := '{"op":"ai_ask","question":${json2.encode(q)},"pages":${pages}}'
+	ai_set_output(ai_extract_answer(core_call(req)))
+}
+
+fn on_ai_tidy(_ voidptr, _ voidptr) {
+	if !core_load() {
+		ai_set_output('Install libantarjala_core.so for AI assistant')
+		return
+	}
+	mut items := []map[string]json2.Any{}
+	for t in cur().tabs {
+		if !t.pinned && !t.private && (t.url.starts_with('http://') || t.url.starts_with('https://')) {
+			items << {
+				'id':    json2.Any(i64(t.id))
+				'title': json2.Any(t.title)
+				'url':   json2.Any(t.url)
+			}
+		}
+	}
+	if items.len == 0 {
+		ai_set_output(tr('No open web tabs to tidy'))
+		return
+	}
+	req := '{"op":"ai_tidy_tabs","tabs":${json2.encode(items)}}'
+	res := core_call(req)
+	obj := json2.decode[json2.Any](res) or {
+		ai_set_output(res)
+		return
+	}.as_map()
+	err := (obj['error'] or { json2.Any('') }).str()
+	if err != '' {
+		ai_set_output(err)
+		return
+	}
+	ai_set_output('Organized tab suggestions ready.')
 }

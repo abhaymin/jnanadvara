@@ -16,12 +16,17 @@ __global app = &App{}
 fn main() {
 	// Glass needs X11: KWin's blur is asked for with a window property.
 	C.gdk_set_allowed_backends(c'x11')
+	urls := os.args[1..].filter(!it.starts_with('-'))
+	if ipc_try_handoff(urls) {
+		return
+	}
 	// WM_CLASS jnanadvara.jnanadvara, as jnanadvara.desktop's StartupWMClass says.
 	C.g_set_prgname(c'jnanadvara')
 	C.gtk_init(unsafe { nil }, unsafe { nil })
 	C.gdk_set_program_class(c'jnanadvara')
 	set_icons()
 	build()
+	ipc_start_server()
 	selftest_start()
 	// An address or words given on the command line open in a tab of their own.
 	given := os.args[1..].join(' ')

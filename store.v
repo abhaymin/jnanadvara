@@ -67,18 +67,54 @@ mut:
 	translate_to     string
 	side_position    string = 'left'
 	side_hides       bool
+	side_compact     bool
 	hide_new_tab_row bool
 	wall_behind      bool
 	wall_strength    f32 = 1.0
 	tiles            bool
 	page_card        bool = true
 	shows_reading    bool = true // the tab in front fills as you scroll down its page
-	// Who keeps passwords: 'browser', 'app' (a password manager's app, through its adapter) or
-	// 'extension' (its extension; the browser stays out of the way).
+	// Who keeps passwords: 'browser', 'bitwarden' (direct native Bitwarden/Vaultwarden via antarjala-core),
+	// 'app' (a password manager's app, through its adapter) or 'extension' (its extension; the browser stays out of the way).
 	passwords string = 'browser'
 	// The app, for 'app': one of keeper_apps by name, or the full path of your own adapter.
 	// Set only from Settings: it is a command the browser runs.
-	password_app string = 'rbw'
+	password_app            string = 'rbw'
+	password_saving         string = 'save'
+	vault_lock_minutes      u32    = 15
+	vault_biometric         bool   = true
+	vault_clipboard_seconds u32    = 30
+	vault_require_https     bool   = true
+	bitwarden_server        string = 'https://vault.bitwarden.com'
+	bitwarden_email         string
+	bitwarden_ca_pem        string
+	bitwarden_sync_minutes  u32    = 15
+	space_containers        bool
+	show_address_bar        bool
+	sync_mode               string = 'off'
+	sync_folder             string
+	sync_webdav_url         string
+	sync_webdav_user        string
+	sync_oauth_client_id    string
+	sync_nas_host           string
+	sync_nas_port           u16
+	sync_nas_user           string
+	sync_nas_share          string
+	sync_nas_path           string
+	sync_ssh_key            string
+	sync_ftp_tls            bool   = true
+	sync_interval_minutes   u32    = 15
+	sync_include_vault      bool
+	sync_device_name        string
+	mcp_enabled             bool
+	mcp_allow_interact      bool
+	ai_enabled              bool
+	ai_provider             string = 'ollama'
+	ai_endpoint             string = 'http://127.0.0.1:11434'
+	ai_model                string = 'llama3.2'
+	text_size               string = 'phone'
+	easy_read               bool
+	calm                    bool
 }
 
 // A word typed before the words, and the site address they go to (%s where they go).

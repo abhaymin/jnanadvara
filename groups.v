@@ -270,7 +270,16 @@ fn heading_row(g Group) voidptr {
 	add_class(row, 'group')
 	set_group(row, g.id)
 	C.gtk_widget_set_can_focus(row, 0)
-	C.gtk_container_add(row, heading_line(g, true))
+	if app.settings.side_compact && !side_hidden() {
+		dot := C.gtk_label_new(c'')
+		add_class(dot, 'dot', 'c${g.colour}')
+		C.gtk_widget_set_halign(dot, C.GTK_ALIGN_CENTER)
+		C.gtk_widget_set_valign(dot, C.GTK_ALIGN_CENTER)
+		C.gtk_widget_set_tooltip_text(row, cs(g.name))
+		C.gtk_container_add(row, dot)
+	} else {
+		C.gtk_container_add(row, heading_line(g, true))
+	}
 	drop_site(row, 'head', u64(g.id))
 	return row
 }

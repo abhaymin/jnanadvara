@@ -58,6 +58,8 @@ fn press(ev &C.GdkEventKey) bool {
 		step(-1)
 	} else if ctrl && kv == u32(C.GDK_KEY_Page_Down) {
 		step(1)
+	} else if ctrl && alt && ch == `s` {
+		toggle_compact_side()
 	} else if ctrl && shift {
 		match ch {
 			`{`, `[` { step(-1) }
@@ -70,6 +72,7 @@ fn press(ev &C.GdkEventKey) bool {
 			`p` { float_video() }
 			`h` { pick() }
 			`u` { open_panel('hidden') }
+			`a` { open_panel('ai') }
 			`c` { copy_address(id) }
 			`v` { paste_and_go() }
 			`j` { open_panel('downloads') }

@@ -3,7 +3,6 @@
 // and the page's scripts speak to this tab alone.
 module main
 
-import os
 import json2
 
 const shield_json = $embed_file('shared/shield.json').to_string()
@@ -12,6 +11,7 @@ const veil_js = $embed_file('shared/veil.js').to_string()
 const forms_js = $embed_file('shared/forms.js').to_string()
 const forms_world = 'search-forms'
 const page_js = $embed_file('shared/page.js').to_string()
+const ease_js = $embed_file('shared/ease.js').to_string()
 // How far down the page you are, nought to one, in hundredths, at most ten times a second and
 // only when it changes (shared/bridge.js's reporter; Jñānadvāra doesn't load bridge.js). The
 // first scroll after a quiet spell is told at once: a page's timers run late in a covered window.
@@ -85,7 +85,20 @@ fn private_context() voidptr {
 
 fn make_view(id u64, private bool, related voidptr) voidptr {
 	ucm := C.webkit_user_content_manager_new()
-	context := if private { private_context() } else { app.context }
+	mut context := if private { private_context() } else { app.context }
+	if !private && app.settings.space_containers && app.space > 0 {
+		sp := app.space
+		if existing := app.space_contexts[sp] {
+			context = existing
+		} else {
+			dir := home() + '/site-data-space-${sp}'
+			mgr := C.webkit_website_data_manager_new(c'base-data-directory', cs(dir), c'base-cache-directory', cs(dir + '/cache'), unsafe { nil })
+			ctx := C.webkit_web_context_new_with_website_data_manager(mgr)
+			connect(ctx, 'download-started', on_download_started, unsafe { nil })
+			app.space_contexts[sp] = ctx
+			context = ctx
+		}
+	}
 	v := C.search_web_view(ucm, context, related)
 	// Ours to keep, so it can move between the stack, a split and the float window.
 	C.g_object_ref_sink(v)
@@ -300,6 +313,7 @@ fn views() []voidptr {
 fn add_scripts(ucm voidptr) {
 	C.webkit_user_content_manager_remove_all_scripts(ucm)
 	add_script(ucm, page_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
+	add_script(ucm, ease_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, veil_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	// The sign-in script, top frame only, in a world of its own; none when an extension keeps passwords.
@@ -609,9 +623,25 @@ fn dusk_on(url string) bool {
 		&& !paused(app.settings.dusk_off, host(url))
 }
 
+fn ease_percent(sz string) int {
+	return match sz {
+		'large' { 115 }
+		'larger' { 130 }
+		'largest' { 150 }
+		else { 100 }
+	}
+}
+
+fn ease(v voidptr) {
+	pct := ease_percent(app.settings.text_size)
+	run_js(v, 'window.__antarjalaEase && window.__antarjalaEase(${app.settings.easy_read}, ${app.settings.calm}, ${pct})',
+		then_nothing, 0)
+}
+
 fn dusk(v voidptr) {
 	on := dusk_on(vstr(C.webkit_web_view_get_uri(v)))
 	run_js(v, 'window.__searchDusk && window.__searchDusk(${on})', then_nothing, 0)
+	ease(v)
 }
 
 fn dusk_all() {

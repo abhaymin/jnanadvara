@@ -42,11 +42,139 @@ struct FormSaid {
 
 // ---- who keeps the passwords (SPEC.md › Password managers) ----
 
-// 'browser' (the keyring), 'app' (a password manager's app, through its adapter) or
-// 'extension' (a password manager's extension: the browser offers and fills nothing).
+// 'browser' (the self-vault / keyring), 'bitwarden' (direct native Bitwarden/Vaultwarden via libantarjala_core.so),
+// 'app' (a password manager's app, through its adapter) or 'extension' (a password manager's extension).
 fn keeper() string {
 	k := app.settings.passwords
-	return if k in ['app', 'extension'] { k } else { 'browser' }
+	return if k in ['bitwarden', 'app', 'extension'] { k } else { 'browser' }
+}
+
+// ---- optional shared antarjala-core loader (dlopen, zero binary bloat) ----
+
+type CoreCallFn = fn (req &char) &char
+type CoreFreeFn = fn (ans &char)
+
+struct CoreLib {
+mut:
+	tried  bool
+	handle voidptr
+	call   CoreCallFn = unsafe { nil }
+	free   CoreFreeFn = unsafe { nil }
+	opened bool
+}
+
+fn core_load() bool {
+	if app.core.tried {
+		return app.core.call != unsafe { nil }
+	}
+	app.core.tried = true
+	exe_dir := os.dir(os.executable())
+	candidates := [
+		os.join_path(exe_dir, 'libantarjala_core.so'),
+		os.join_path(os.home_dir(), '.local', 'lib', 'antarjala', 'libantarjala_core.so'),
+		os.join_path(exe_dir, '..', 'antarjala', 'target', 'release', 'libantarjala_core.so'),
+		'/usr/lib/antarjala/libantarjala_core.so',
+	]
+	for p in candidates {
+		if !os.is_file(p) {
+			continue
+		}
+		h := C.dlopen(cs(p), 2) // RTLD_NOW
+		if h == unsafe { nil } {
+			continue
+		}
+		c_fn := C.dlsym(h, c'antarjala_call')
+		f_fn := C.dlsym(h, c'antarjala_free')
+		if c_fn != unsafe { nil } && f_fn != unsafe { nil } {
+			app.core.handle = h
+			app.core.call = unsafe { CoreCallFn(c_fn) }
+			app.core.free = unsafe { CoreFreeFn(f_fn) }
+			break
+		}
+	}
+	return app.core.call != unsafe { nil }
+}
+
+fn core_available() bool {
+	return core_load()
+}
+
+fn core_call(req string) string {
+	if !core_load() {
+		return '{"error":"core unavailable"}'
+	}
+	if !app.core.opened {
+		app.core.opened = true
+		init_req := json2.encode({'op': 'open', 'dir': home(), 'lang': app.settings.language})
+		ans0 := app.core.call(cs(init_req))
+		if ans0 != unsafe { nil } {
+			app.core.free(ans0)
+		}
+	}
+	ans := app.core.call(cs(req))
+	if ans == unsafe { nil } {
+		return '{"error":"null response"}'
+	}
+	out := vstr(ans).clone()
+	app.core.free(ans)
+	return out
+}
+
+fn bw_connected() bool {
+	if !core_load() {
+		return false
+	}
+	res := json2.decode[json2.Any](core_call('{"op":"vault_status"}')) or { return false }
+	return res.as_map()['bw_connected'] or { json2.Any(false) }.bool()
+}
+
+fn bw_account_desc() string {
+	if !core_load() {
+		return 'Install libantarjala_core.so for direct Bitwarden / Vaultwarden sign-in'
+	}
+	res := json2.decode[json2.Any](core_call('{"op":"vault_status"}')) or { return 'Not signed in' }
+	m := res.as_map()
+	if (m['bw_connected'] or { json2.Any(false) }).bool() {
+		email := (m['bw_email'] or { json2.Any('') }).str()
+		if (m['bw_unlocked'] or { json2.Any(false) }).bool() {
+			n := (m['bw_count'] or { json2.Any(0) }).int()
+			return fill('Signed in as {email} ({n} logins)', {'email': email, 'n': n.str()})
+		}
+		return fill('Signed in as {email} (locked)', {'email': email})
+	}
+	return 'Not signed in'
+}
+
+fn on_bw_sync(_ voidptr, _ voidptr) {
+	if !core_load() {
+		return
+	}
+	res := json2.decode[json2.Any](core_call('{"op":"bw_sync"}')) or { return }
+	m := res.as_map()
+	if (m['ok'] or { json2.Any(false) }).bool() {
+		n := (m['count'] or { json2.Any(0) }).int()
+		show_note(fill('Synced {n} logins from Bitwarden', {'n': n.str()}))
+	} else {
+		why := (m['error'] or { json2.Any('failed') }).str()
+		show_note('Bitwarden: ${why}')
+	}
+	settings_soon()
+}
+
+fn on_bw_lock(_ voidptr, _ voidptr) {
+	if core_load() {
+		core_call('{"op":"vault_lock"}')
+		show_note('Vault locked')
+		settings_soon()
+	}
+}
+
+fn on_bw_logout(_ voidptr, _ voidptr) {
+	if core_load() {
+		core_call('{"op":"bw_logout"}')
+		show_note('Signed out of Bitwarden')
+		settings_soon()
+	}
 }
 
 // The adapters that come with the browser: name, what Settings calls it.
@@ -441,9 +569,10 @@ fn fill_passwords(text string) {
 		}
 		r := C.gtk_list_box_row_new()
 		b := hbox(6)
+		pack(b, drawn('key', 14), false, 0)
 		pack(b, label('${acc.host.trim_string_left('www.')} · ${acc.user}'), true, 0)
-		copy_button := flat_button('Copy Password')
-		del := flat_button('Delete')
+		copy_button := icon_flat_button('Copy Password', 'copy')
+		del := icon_flat_button('Delete', 'trash')
 		for btn in [copy_button, del] {
 			set_str(btn, c'host', acc.host)
 			set_str(btn, c'user', acc.user)
@@ -460,8 +589,9 @@ fn on_copy_password(b voidptr, _ voidptr) {
 	pass := lookup_password(get_str(b, c'host'), get_str(b, c'user')) or { return }
 	C.gtk_clipboard_set_text(clipboard(), cs(pass), -1)
 	app.clip_pass = pass
-	show_note('Copied. The clipboard forgets it in 30 seconds.')
-	C.g_timeout_add_seconds(30, on_clipboard_forget, unsafe { nil })
+	secs := if app.settings.vault_clipboard_seconds > 0 { app.settings.vault_clipboard_seconds } else { 30 }
+	show_note(fill('Copied. The clipboard forgets it in {n} seconds.', {'n': secs.str()}))
+	C.g_timeout_add_seconds(secs, on_clipboard_forget, unsafe { nil })
 }
 
 fn on_clipboard_forget(_ voidptr) int {

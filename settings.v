@@ -4,6 +4,7 @@
 module main
 
 import os
+import x.json2
 
 const settings_url = 'search://settings'
 
@@ -21,6 +22,8 @@ const sections = [
 	Section{'browsing', 'Browsing', 'globe', false},
 	Section{'privacy', 'Privacy', 'shield', true},
 	Section{'passwords', 'Passwords', 'key', false},
+	Section{'sync', 'Sync', 'cloud', false},
+	Section{'ai', 'AI & Agent', 'sparkles', false},
 	Section{'extensions', 'Extensions', 'puzzle', false},
 	Section{'about', 'About', 'info', true},
 ]
@@ -105,6 +108,9 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		out << SettingEntry{'appearance', 'Window', 'Transparency', 'How much of the desktop shows through', 'glass_clear', false}
 	}
 	out << SettingEntry{'appearance', 'Pages', 'Darken pages that stay light', 'In dark mode, pages with no dark look of their own are darkened', 'dusk', false}
+	out << SettingEntry{'appearance', 'Reading', 'Text size', "The app's words and the pages, larger for easier reading", 'text_size', true}
+	out << SettingEntry{'appearance', 'Reading', 'Easier to read pages', 'A plain font, with more room between letters, words and lines. It can help with dyslexia', 'easy_read', false}
+	out << SettingEntry{'appearance', 'Reading', 'Fewer distractions', 'Nothing on a page moves or plays until you tap it, and the app keeps still', 'calm', false}
 	out << SettingEntry{'appearance', 'Background', 'Behind a blank tab', 'Pastel, noir, or a picture of your own', 'wall', true}
 	if s.wall != 'none' {
 		out << SettingEntry{'appearance', 'Background', 'Strength', 'How strongly the background shows', 'wall_strength', false}
@@ -113,10 +119,13 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 
 	out << SettingEntry{'tabs', 'Window', 'Tabs', 'Across the top, or down a side as a column', 'where', true}
 	out << SettingEntry{'tabs', 'Window', 'The page', 'As a card leaves a little room around the page, with rounded corners', 'page_card', true}
+	out << SettingEntry{'tabs', 'Window', 'Sidebar', 'Full column with titles, a slim icon rail, or tucked to the edge', 'side_compact', false}
 	out << SettingEntry{'tabs', 'Window', 'Hide the column until the pointer reaches the edge', 'The page takes the whole window', 'side_hides', false}
 	out << SettingEntry{'tabs', 'Tabs', 'Hide the New tab row', 'Open a new tab with the keyboard or the plus instead', 'hide_new_tab_row', false}
 	out << SettingEntry{'tabs', 'Tabs', 'Site tiles on a new tab', 'The sites in the Home folder of your bookmarks', 'tiles', false}
 	out << SettingEntry{'tabs', 'Tabs', "Show how far you've read", 'The tab in front fills as you scroll down its page', 'shows_reading', false}
+	out << SettingEntry{'tabs', 'Window', 'Always show the address bar', 'Shows a compact address and security bar at the top of the sidebar', 'show_address_bar', false}
+	out << SettingEntry{'tabs', 'Window', 'Separate cookies per space', 'Keep Work and Personal sign-ins isolated in each space', 'space_containers', false}
 
 	out << SettingEntry{'browsing', 'Memory', 'Put tabs to sleep after', 'A sleeping tab frees its memory and wakes when you open it', 'sleep_minutes', false}
 	out << SettingEntry{'browsing', 'Memory', 'Keep selected sites awake', 'Sites you mark under their address never sleep', 'keep_awake', false}
@@ -127,7 +136,17 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'privacy', 'Data', 'Cookies and site data', 'Clearing signs you out of sites', 'clear_data', false}
 
 	out << SettingEntry{'passwords', '', 'Who keeps your passwords', 'Choose a password manager to have it save and fill sign-ins instead', 'passwords', true}
+	if s.passwords in ['browser', 'bitwarden'] {
+		out << SettingEntry{'passwords', '', 'When you sign in', 'Save new and changed passwords on their own, with Undo, or ask each time', 'password_saving', true}
+		out << SettingEntry{'passwords', 'Security', 'Auto-lock vault', 'Locks your passwords automatically after you step away', 'vault_lock_minutes', true}
+		out << SettingEntry{'passwords', 'Security', 'Clipboard auto-clear', 'Clears a copied password from the clipboard after a short time', 'vault_clipboard_seconds', false}
+		out << SettingEntry{'passwords', 'Security', 'HTTPS only', 'Fill passwords on secure https sites only', 'vault_require_https', false}
+	}
 	match s.passwords {
+		'bitwarden' {
+			out << SettingEntry{'passwords', 'Bitwarden', 'Server URL', 'Sign in directly to Bitwarden or your own Vaultwarden server, with no extension', 'bw_server', true}
+			out << SettingEntry{'passwords', 'Bitwarden', 'Account', bw_account_desc(), 'bw_account', false}
+		}
 		'extension' {
 			out << SettingEntry{'passwords', '', "Add your manager's extension", fill("Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", {}), 'pw_store', false}
 		}
@@ -148,6 +167,63 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
 		}
 	}
+	out << SettingEntry{'sync', 'Encrypted sync', 'Sync method', 'Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing', 'sync_mode', true}
+	match s.sync_mode {
+		'folder' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'Folder path', 'Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.', 'sync_folder', true}
+		}
+		'icloud' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'Folder path', 'Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).', 'sync_folder', true}
+		}
+		'gdrive', 'onedrive', 'dropbox' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'OAuth Client ID', 'Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.', 'sync_oauth_client_id', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Connect account', 'Opens the provider login page and stores tokens in private 0600 sync.key', 'sync_oauth_connect', false}
+		}
+		'webdav' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'Server URL', 'Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.', 'sync_webdav_url', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'WebDAV username (password stays in private 0600 sync.key)', 'sync_webdav_user', true}
+		}
+		'sftp' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'NAS host', 'Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).', 'sync_nas_host', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Port', 'Leave 0 for default SSH port 22', 'sync_nas_port', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'SSH username', 'sync_nas_user', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'SSH key path', 'Optional path like ~/.ssh/id_ed25519', 'sync_ssh_key', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Remote path', 'Remote folder on the NAS', 'sync_nas_path', true}
+		}
+		'ftp' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'NAS host', 'Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.', 'sync_nas_host', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Port', 'Leave 0 for default FTP port 21', 'sync_nas_port', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'FTP username', 'sync_nas_user', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Remote path', 'Remote folder on the NAS', 'sync_nas_path', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Require FTPS (TLS)', 'Encrypt FTP control and data connections with TLS', 'sync_ftp_tls', false}
+		}
+		'smb' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'NAS host', 'Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.', 'sync_nas_host', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Share name', 'SMB share name on the NAS', 'sync_nas_share', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'SMB username', 'sync_nas_user', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Mount or subfolder', 'Local mount path override or remote subfolder', 'sync_nas_path', true}
+		}
+		'nfs' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'NAS host', 'Auto-detects mounted NFS exports or uses the local mount path you enter.', 'sync_nas_host', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Export path', 'NFS export path (e.g. /volume1/sync)', 'sync_nas_share', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Local mount path', 'Optional path where the export is already mounted', 'sync_nas_path', true}
+		}
+		else {}
+	}
+	if s.sync_mode != 'off' {
+		out << SettingEntry{'sync', 'Encrypted sync', 'Auto-sync interval', 'Automatically sync encrypted snapshots in the background', 'sync_interval_minutes', false}
+		out << SettingEntry{'sync', 'Encrypted sync', 'Include encrypted vault', 'Sync vault.enc alongside bookmarks. It stays encrypted with your master password', 'sync_include_vault', false}
+		out << SettingEntry{'sync', 'Encrypted sync', 'Sync now', 'Sync bookmarks, keywords, and open tabs through antarjala-core', 'sync_now', false}
+	}
+
+	out << SettingEntry{'ai', 'AI Assistant', 'Enable AI assistant', 'Summarize pages, ask questions, or tidy tabs. Off until switched on', 'ai_enabled', false}
+	if s.ai_enabled {
+		out << SettingEntry{'ai', 'AI Assistant', 'Provider', 'Run locally with Ollama or bring your own API key', 'ai_provider', true}
+		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', 'API keys stay in a private 0600 file and are never synced', 'ai_endpoint', true}
+		out << SettingEntry{'ai', 'AI Assistant', 'Model', 'Model name for the selected provider', 'ai_model', true}
+	}
+	out << SettingEntry{'ai', 'Agent / MCP', 'Enable MCP server', 'Run antarjala --mcp to connect Claude Code, Cursor, or Antigravity', 'mcp_enabled', false}
+
 	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', fill('Choose an extension there, then Add to {app} at the top of its page', {}), 'open_store', false}
 	out << SettingEntry{'extensions', 'Get extensions', 'Add by link', "Paste an extension's store link or its 32-letter id", 'ext_add', true}
 	out << SettingEntry{'extensions', 'Get extensions', 'Load from a folder', 'An unpacked extension you are making or were given', 'ext_load', true}
@@ -397,8 +473,13 @@ fn part_id(key string) string {
 		'side_hides' { 'set-hides' }
 		'hide_new_tab_row' { 'set-newtab' }
 		'shows_reading' { 'set-reading' }
+		'show_address_bar' { 'set-addrbar' }
+		'space_containers' { 'set-containers' }
+		'sync_include_vault' { 'set-sync-vault' }
+		'ai_enabled' { 'set-ai' }
+		'mcp_enabled' { 'set-mcp' }
 		'keep_awake' { 'set-awake' }
-		'peek', 'glass', 'dusk', 'tiles', 'shield' { 'set-${key}' }
+		'peek', 'glass', 'dusk', 'tiles', 'shield', 'easy_read', 'calm', 'vault_require_https' { 'set-${key}' }
 		'where' { 'layout' }
 		'page_card' { 'page' }
 		else { key }
@@ -417,8 +498,17 @@ fn setting_on(key string) bool {
 		'hide_new_tab_row' { s.hide_new_tab_row }
 		'tiles' { s.tiles }
 		'shows_reading' { s.shows_reading }
+		'show_address_bar' { s.show_address_bar }
+		'space_containers' { s.space_containers }
+		'sync_ftp_tls' { s.sync_ftp_tls }
+		'sync_include_vault' { s.sync_include_vault }
+		'ai_enabled' { s.ai_enabled }
+		'mcp_enabled' { s.mcp_enabled }
 		'keep_awake' { s.keep_awake }
 		'shield' { s.shield }
+		'easy_read' { s.easy_read }
+		'calm' { s.calm }
+		'vault_require_https' { s.vault_require_https }
 		else { false }
 	}
 }
@@ -477,6 +567,13 @@ fn setting_control(key string) voidptr {
 				'edge'
 			})
 		}
+		'side_compact' {
+			picks(key, [['false', 'Expanded'], ['true', 'Icons only']], if s.side_compact {
+				'true'
+			} else {
+				'false'
+			})
+		}
 		'sleep_minutes' {
 			picks(key, [['15', fill('{n} min', {'n': '15'})], ['30', fill('{n} min', {'n': '30'})], ['60', 'An hour'], ['0', 'Never']],
 				s.sleep_minutes.str())
@@ -488,8 +585,40 @@ fn setting_control(key string) voidptr {
 			act_button('Clear data', on_clear_data)
 		}
 		'passwords' {
-			picks(key, [['browser', 'This browser'], ['app', 'A password manager app'],
-				['extension', 'A password manager extension']], keeper())
+			picks(key, [['browser', 'This browser'], ['bitwarden', 'Bitwarden / Vaultwarden'],
+				['app', 'A password manager app'], ['extension', 'A password manager extension']], keeper())
+		}
+		'text_size' {
+			picks(key, [['phone', 'Default'], ['large', 'Large'], ['larger', 'Larger'], ['largest', 'Largest']], s.text_size)
+		}
+		'password_saving' {
+			picks(key, [['save', 'Save on its own'], ['ask', 'Ask each time']], s.password_saving)
+		}
+		'vault_lock_minutes' {
+			picks(key, [['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['60', 'An hour'], ['0', 'Never']], s.vault_lock_minutes.str())
+		}
+		'vault_clipboard_seconds' {
+			picks(key, [['15', '15 s'], ['30', '30 s'], ['60', '60 s']], s.vault_clipboard_seconds.str())
+		}
+		'bw_server' {
+			b := vbox(6)
+			pack(b, picks('bitwarden_server', [['https://vault.bitwarden.com', 'Bitwarden US'], ['https://vault.bitwarden.eu', 'Bitwarden EU']], s.bitwarden_server), false, 0)
+			pack(b, setting_entry('bitwarden_server', s.bitwarden_server, 'https://vault.bitwarden.com'), false, 0)
+			b
+		}
+		'bw_account' {
+			row := hbox(6)
+			if core_available() {
+				if bw_connected() {
+					pack(row, act_button('Show', on_show_passwords), false, 0)
+					pack(row, act_button('Sync', on_bw_sync), false, 0)
+					pack(row, act_button('Lock', on_bw_lock), false, 0)
+					pack(row, act_button('Sign out', on_bw_logout), false, 0)
+				} else {
+					pack(row, setting_entry('bitwarden_email', s.bitwarden_email, 'you@example.com'), true, 0)
+				}
+			}
+			row
 		}
 		'password_app' {
 			own := if keeper_apps.any(it[0] == s.password_app) { s.password_app } else { 'own' }
@@ -508,6 +637,69 @@ fn setting_control(key string) voidptr {
 		}
 		'pw_show' {
 			act_button('Show', on_show_passwords)
+		}
+		'sync_mode' {
+			picks(key, [
+				['off', 'Off'],
+				['folder', 'Folder'],
+				['gdrive', 'Google Drive'],
+				['onedrive', 'OneDrive'],
+				['icloud', 'iCloud+'],
+				['dropbox', 'Dropbox'],
+				['webdav', 'WebDAV'],
+				['sftp', 'SSH / SFTP'],
+				['ftp', 'FTP / FTPS'],
+				['smb', 'SMB'],
+				['nfs', 'NFS'],
+			], s.sync_mode)
+		}
+		'sync_folder' {
+			setting_entry(key, s.sync_folder, '/path/to/synced-folder')
+		}
+		'sync_webdav_url' {
+			setting_entry(key, s.sync_webdav_url, 'https://nas.example.com/dav')
+		}
+		'sync_webdav_user' {
+			setting_entry(key, s.sync_webdav_user, 'Username')
+		}
+		'sync_oauth_client_id' {
+			setting_entry(key, s.sync_oauth_client_id, 'OAuth Client ID (optional if built-in)')
+		}
+		'sync_oauth_connect' {
+			act_button('Connect account', on_sync_oauth_connect)
+		}
+		'sync_nas_host' {
+			setting_entry(key, s.sync_nas_host, 'nas.local or 192.168.1.10')
+		}
+		'sync_nas_port' {
+			setting_entry(key, if s.sync_nas_port == 0 { '' } else { '${s.sync_nas_port}' }, 'Port (default: 22 / 21 / 445 / 2049)')
+		}
+		'sync_nas_user' {
+			setting_entry(key, s.sync_nas_user, 'Username')
+		}
+		'sync_nas_share' {
+			setting_entry(key, s.sync_nas_share, 'Share name or NFS export (/volume1/sync)')
+		}
+		'sync_nas_path' {
+			setting_entry(key, s.sync_nas_path, 'Remote subfolder or local mount path')
+		}
+		'sync_ssh_key' {
+			setting_entry(key, s.sync_ssh_key, '~/.ssh/id_ed25519 (optional)')
+		}
+		'sync_interval_minutes' {
+			picks(key, [['0', 'Manual'], ['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['60', '60 min']], '${s.sync_interval_minutes}')
+		}
+		'sync_now' {
+			act_button('Sync now', on_sync_now)
+		}
+		'ai_provider' {
+			picks(key, [['ollama', 'Ollama (Local)'], ['gemini', 'Gemini'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['openrouter', 'OpenRouter']], s.ai_provider)
+		}
+		'ai_endpoint' {
+			setting_entry(key, s.ai_endpoint, 'http://127.0.0.1:11434')
+		}
+		'ai_model' {
+			setting_entry(key, s.ai_model, 'llama3.2')
 		}
 		'open_store' {
 			act_button('Open the store', on_open_store)
@@ -541,6 +733,41 @@ fn act_button(text string, handler voidptr) voidptr {
 
 fn on_show_passwords(_ voidptr, _ voidptr) {
 	open_panel('passwords')
+}
+
+fn on_sync_oauth_connect(_ voidptr, _ voidptr) {
+	if !core_load() {
+		show_note('Install libantarjala_core.so for encrypted sync')
+		return
+	}
+	req := json2.encode({
+		'op':        'sync_oauth_start'
+		'provider':  app.settings.sync_mode
+		'client_id': app.settings.sync_oauth_client_id
+	})
+	res := core_call(req)
+	obj := json2.decode[json2.Any](res) or { json2.Any('') }.as_map()
+	auth_url := (obj['auth_url'] or { json2.Any('') }).str()
+	if auth_url != '' {
+		show_tab(new_tab(auth_url, false, active_id()))
+		show_note('Waiting for browser authorization…')
+	} else {
+		err := (obj['error'] or { json2.Any('OAuth error') }).str()
+		show_note(err)
+	}
+}
+
+fn on_sync_now(_ voidptr, _ voidptr) {
+	if !core_load() {
+		show_note('Install libantarjala_core.so for encrypted sync')
+		return
+	}
+	res := core_call('{"op":"sync_now","tabs":[]}')
+	if res.contains('"error"') {
+		show_note('Sync is not configured yet. Set a passphrase in Antarjāla or core.')
+	} else {
+		show_note('Sync complete')
+	}
 }
 
 fn on_pw_check(_ voidptr, _ voidptr) {
@@ -600,7 +827,7 @@ fn pick_of(b voidptr, key string, value string, on bool) voidptr {
 // One choice of a few, as chips in a row.
 fn picks(key string, options [][]string, now string) voidptr {
 	// Those at a row's right stay on one line, flush with the switches; under the words they wrap.
-	f := if key in ['theme', 'glass_clear', 'wall_strength', 'sleep_minutes'] { hbox(4) } else { flow() }
+	f := if key in ['theme', 'glass_clear', 'wall_strength', 'sleep_minutes', 'vault_clipboard_seconds', 'vault_lock_minutes', 'password_saving', 'text_size', 'side_compact'] { hbox(4) } else { flow() }
 	for o in options {
 		c := flat_button(o[1])
 		add_class(c, 'pick')
