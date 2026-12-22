@@ -830,12 +830,41 @@ fn on_ai_door(_ voidptr, _ voidptr) {
 	open_panel('ai')
 }
 
+fn on_ai_open_settings(_ voidptr, _ voidptr) {
+	on_close_panel(unsafe { nil }, unsafe { nil })
+	open_settings_at('ai')
+}
+
+fn on_ai_copy(_ voidptr, _ voidptr) {
+	if app.ai_out == unsafe { nil } {
+		return
+	}
+	txt := vstr(C.gtk_label_get_text(app.ai_out))
+	if txt == '' {
+		return
+	}
+	C.gtk_clipboard_set_text(clipboard(), cs(txt), -1)
+	show_note(tr('Copied'))
+}
+
 fn ai_panel() {
 	panel_head('AI Assistant')
+	if !app.settings.ai_enabled {
+		note := wrapped(tr('Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.'), 'setdesc')
+		pack(app.panel, note, false, 0)
+		open_btn := flat_button('Open AI settings')
+		connect(open_btn, 'clicked', on_ai_open_settings, unsafe { nil })
+		pack(app.panel, open_btn, false, 0)
+		C.gtk_widget_show_all(app.panel)
+		return
+	}
 	acts := hbox(6)
 	sum_btn := flat_button('Summarize page')
 	connect(sum_btn, 'clicked', on_ai_summarize, unsafe { nil })
 	pack(acts, sum_btn, false, 0)
+	cmp_btn := flat_button('Compare tabs')
+	connect(cmp_btn, 'clicked', on_ai_compare, unsafe { nil })
+	pack(acts, cmp_btn, false, 0)
 	tidy_btn := flat_button('Tidy tabs')
 	connect(tidy_btn, 'clicked', on_ai_tidy, unsafe { nil })
 	pack(acts, tidy_btn, false, 0)
@@ -844,6 +873,7 @@ fn ai_panel() {
 	entry := C.gtk_entry_new()
 	app.ai_entry = entry
 	C.gtk_entry_set_placeholder_text(entry, cs(tr('Ask about this page…')))
+	connect(entry, 'activate', on_ai_ask, unsafe { nil })
 	pack(row, entry, true, 0)
 	ask_btn := flat_button('Ask')
 	connect(ask_btn, 'clicked', on_ai_ask, unsafe { nil })
@@ -853,8 +883,15 @@ fn ai_panel() {
 	app.ai_out = out
 	C.gtk_label_set_line_wrap(out, 1)
 	C.gtk_label_set_xalign(out, 0.0)
-	pack(app.panel, out, false, 0)
+	C.gtk_widget_set_valign(out, C.GTK_ALIGN_START)
+	pack(app.panel, scrolled(out), true, 0)
+	foot := hbox(6)
+	copy_btn := flat_button('Copy')
+	connect(copy_btn, 'clicked', on_ai_copy, unsafe { nil })
+	pack(foot, copy_btn, false, 0)
+	pack(app.panel, foot, false, 0)
 	C.gtk_widget_show_all(app.panel)
+	C.gtk_widget_grab_focus(entry)
 }
 
 fn ai_set_output(text string) {
@@ -880,7 +917,7 @@ fn on_ai_summarize(_ voidptr, _ voidptr) {
 	}
 	t := tab(active_id()) or { return }
 	if t.url == '' || t.url.starts_with('search://') {
-		ai_set_output(tr('No open web tabs to tidy'))
+		ai_set_output(tr('This page has no text to read yet. Wait for it to load, then try again.'))
 		return
 	}
 	req := json2.encode({
@@ -889,6 +926,32 @@ fn on_ai_summarize(_ voidptr, _ voidptr) {
 		'url':   t.url
 		'text':  '${t.title}\n${t.url}'
 	})
+	ai_set_output(ai_extract_answer(core_call(req)))
+}
+
+fn on_ai_compare(_ voidptr, _ voidptr) {
+	if !core_load() {
+		ai_set_output('Install libantarjala_core.so for AI assistant')
+		return
+	}
+	mut pages := []map[string]json2.Any{}
+	for t in cur().tabs {
+		if !t.private && (t.url.starts_with('http://') || t.url.starts_with('https://')) {
+			pages << {
+				'title': json2.Any(t.title)
+				'url':   json2.Any(t.url)
+				'text':  json2.Any('${t.title}\n${t.url}')
+			}
+			if pages.len >= 6 {
+				break
+			}
+		}
+	}
+	if pages.len < 2 {
+		ai_set_output(tr('Open at least two web tabs to compare'))
+		return
+	}
+	req := '{"op":"ai_compare","pages":${json2.encode(pages)}}'
 	ai_set_output(ai_extract_answer(core_call(req)))
 }
 
@@ -941,5 +1004,21 @@ fn on_ai_tidy(_ voidptr, _ voidptr) {
 		ai_set_output(err)
 		return
 	}
-	ai_set_output('Organized tab suggestions ready.')
+	sugs := (obj['suggestions'] or { json2.Any([]json2.Any{}) }).as_array()
+	if sugs.len == 0 {
+		ai_set_output(tr("The AI's suggested groups couldn't be read. Try again."))
+		return
+	}
+	mut lines := []string{}
+	for s in sugs {
+		m := s.as_map()
+		grp := (m['group'] or { json2.Any('') }).str()
+		clean := (m['clean_title'] or { json2.Any('') }).str()
+		if grp != '' && clean != '' {
+			lines << '${grp}: ${clean}'
+		} else if grp != '' {
+			lines << grp
+		}
+	}
+	ai_set_output(if lines.len > 0 { lines.join('\n') } else { tr("The AI's suggested groups couldn't be read. Try again.") })
 }

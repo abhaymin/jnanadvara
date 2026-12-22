@@ -177,14 +177,14 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		}
 		'gdrive', 'onedrive', 'dropbox' {
 			out << SettingEntry{'sync', 'Encrypted sync', 'OAuth Client ID', 'Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.', 'sync_oauth_client_id', true}
-			out << SettingEntry{'sync', 'Encrypted sync', 'Connect account', 'Opens the provider login page and stores tokens in private 0600 sync.key', 'sync_oauth_connect', false}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Connect account', 'Opens the provider login page and keeps tokens private on this device', 'sync_oauth_connect', false}
 		}
 		'webdav' {
 			out << SettingEntry{'sync', 'Encrypted sync', 'Server URL', 'Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.', 'sync_webdav_url', true}
-			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'WebDAV username (password stays in private 0600 sync.key)', 'sync_webdav_user', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'WebDAV username (password stays private on this device)', 'sync_webdav_user', true}
 		}
 		'sftp' {
-			out << SettingEntry{'sync', 'Encrypted sync', 'NAS host', 'Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).', 'sync_nas_host', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'NAS host', 'Syncs over SSH/SFTP using your SSH key or password. Credentials stay private on this device.', 'sync_nas_host', true}
 			out << SettingEntry{'sync', 'Encrypted sync', 'Port', 'Leave 0 for default SSH port 22', 'sync_nas_port', true}
 			out << SettingEntry{'sync', 'Encrypted sync', 'Username', 'SSH username', 'sync_nas_user', true}
 			out << SettingEntry{'sync', 'Encrypted sync', 'SSH key path', 'Optional path like ~/.ssh/id_ed25519', 'sync_ssh_key', true}
@@ -219,10 +219,10 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'ai', 'AI Assistant', 'Enable AI assistant', 'Summarize pages, ask questions, or tidy tabs. Off until switched on', 'ai_enabled', false}
 	if s.ai_enabled {
 		out << SettingEntry{'ai', 'AI Assistant', 'Provider', 'Run locally with Ollama or bring your own API key', 'ai_provider', true}
-		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', 'API keys stay in a private 0600 file and are never synced', 'ai_endpoint', true}
+		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_endpoint', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'Model', 'Model name for the selected provider', 'ai_model', true}
 	}
-	out << SettingEntry{'ai', 'Agent / MCP', 'Enable MCP server', 'Run antarjala --mcp to connect Claude Code, Cursor, or Antigravity', 'mcp_enabled', false}
+	out << SettingEntry{'ai', 'Agent / MCP', 'Enable MCP server', 'Lets Claude Code, Cursor, or Antigravity work in background tabs via antarjala --mcp', 'mcp_enabled', false}
 
 	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', fill('Choose an extension there, then Add to {app} at the top of its page', {}), 'open_store', false}
 	out << SettingEntry{'extensions', 'Get extensions', 'Add by link', "Paste an extension's store link or its 32-letter id", 'ext_add', true}
