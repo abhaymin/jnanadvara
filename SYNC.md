@@ -88,3 +88,11 @@ search paths (for example `LIBRARY_PATH` and `LD_LIBRARY_PATH`) and run
 invalid input without accessing the keyring. Native link and runtime tests
 have not been executed. Direct cloud providers remain in Rust; FFI wiring for
 cloud sign-in, native settings UI and real browser data is not yet implemented.
+
+### Compatibility and CI
+
+The bridge targets Antarjāla's optional `sync_generations` module. Use a separate
+test vault and folder for its `.sync` generations. They are incompatible with
+the browser's existing `.enc` snapshots. CI runs isolated provider tests and
+type-checks the bridge. The linked smoke test still requires the matching
+private Rust checkout and library as described above.
