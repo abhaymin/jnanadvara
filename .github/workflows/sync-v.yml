@@ -36,3 +36,9 @@ jobs:
           v test "$RUNNER_TEMP/downloads"
       - name: Type-check bridge without linking private Rust library
         run: v -check -shared syncnative/native.v
+      - name: Install desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev pkg-config
+      - name: Compile desktop browser
+        run: PATH=/usr/bin:$PATH v -cc gcc -o "$RUNNER_TEMP/jnanadvara" .
