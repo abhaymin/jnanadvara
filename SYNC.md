@@ -71,3 +71,20 @@ private-data and sensitive URL exclusions separately.
 Verification to run: `cargo test -p antarjala-core --features sync-crypto --locked`
 from Antarjāla and `v test sync_provider_test.v` from Jñānadvāra.
 Tests were authored but not executed in the development environment.
+### Opt-in native mounted-folder bridge
+
+The Rust `sync-ffi` feature exposes a versioned in-process ABI; this VLang
+`syncnative` module binds it without exchanging raw vault keys. It exposes
+explicit vault creation and a blocking mounted-folder sync pass, returning
+bounded JSON results. No main browser UI, bookmark capture, cloud token handling
+or agent IPC is wired to the module. Enable only after build and runtime tests
+and with explicit user consent; never run these calls on the GTK UI thread.
+
+Build the shared library from the matching Antarjāla sync branch:
+`cargo rustc -p antarjala-core --features sync-ffi --lib --crate-type cdylib --locked`.
+On Linux place its `target/debug` directory in the linker and runtime library
+search paths (for example `LIBRARY_PATH` and `LD_LIBRARY_PATH`) and run
+`v test syncnative` from Jñānadvāra. The VLang smoke test deliberately sends
+invalid input without accessing the keyring. Native link and runtime tests
+have not been executed. Direct cloud providers remain in Rust; FFI wiring for
+cloud sign-in, native settings UI and real browser data is not yet implemented.
