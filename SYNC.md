@@ -47,3 +47,52 @@ iCloud+ is the subscription tier; the relevant storage service is iCloud Drive. 
 - Microsoft: https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder
 - Dropbox: https://developers.dropbox.com/oauth-guide
 - Apple: https://support.apple.com/en-in/118443 and https://developer.apple.com/documentation/uikit/providing-access-to-directories
+
+## Experimental implementation increment
+
+The Rust core now includes a bookmark-only versioned manifest, logical revisions,
+explicit deletion tombstones and deterministic merge. The opt-in
+`sync-crypto` feature adds an authenticated AES-256-GCM envelope with per-object
+random HKDF salt and nonce, plus immutable publication to an explicitly selected
+local directory using hard links (unsupported filesystems fail closed). Stage 2
+preparation adds randomized OAuth S256 PKCE/state generation and provider
+binding. The VLang catalog mirrors the Rust provider identifiers and transport
+categories; it is not yet connected to Rust through FFI.
+
+**Not production ready:** no account registration, authorization URL/callback or
+token exchange, cloud requests, keyring/password KDF, key recovery, sync worker,
+remote discovery, replay detection, live browser capture or settings UI. The
+folder prototype requires a trusted directory, does not guarantee crash
+durability or support every mounted filesystem, and does not mount NAS/cloud
+shares. It does not accept passwords as vault keys. No provider has passed the
+acceptance gates; no live data is synchronized. Future capture must enforce
+private-data and sensitive URL exclusions separately.
+
+Verification to run: `cargo test -p antarjala-core --features sync-crypto --locked`
+from Antarjāla and `v test sync_provider_test.v` from Jñānadvāra.
+Tests were authored but not executed in the development environment.
+### Opt-in native mounted-folder bridge
+
+The Rust `sync-ffi` feature exposes a versioned in-process ABI; this VLang
+`syncnative` module binds it without exchanging raw vault keys. It exposes
+explicit vault creation and a blocking mounted-folder sync pass, returning
+bounded JSON results. No main browser UI, bookmark capture, cloud token handling
+or agent IPC is wired to the module. Enable only after build and runtime tests
+and with explicit user consent; never run these calls on the GTK UI thread.
+
+Build the shared library from the matching Antarjāla sync branch:
+`cargo rustc -p antarjala-core --features sync-ffi --lib --crate-type cdylib --locked`.
+On Linux place its `target/debug` directory in the linker and runtime library
+search paths (for example `LIBRARY_PATH` and `LD_LIBRARY_PATH`) and run
+`v test syncnative` from Jñānadvāra. The VLang smoke test deliberately sends
+invalid input without accessing the keyring. Native link and runtime tests
+have not been executed. Direct cloud providers remain in Rust; FFI wiring for
+cloud sign-in, native settings UI and real browser data is not yet implemented.
+
+### Compatibility and CI
+
+The bridge targets Antarjāla's optional `sync_generations` module. Use a separate
+test vault and folder for its `.sync` generations. They are incompatible with
+the browser's existing `.enc` snapshots. CI runs isolated provider tests and
+type-checks the bridge. The linked smoke test still requires the matching
+private Rust checkout and library as described above.
