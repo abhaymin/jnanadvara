@@ -221,6 +221,7 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		out << SettingEntry{'ai', 'AI Assistant', 'Provider', 'Run locally with Ollama or bring your own API key', 'ai_provider', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_endpoint', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'Model', 'Model name for the selected provider', 'ai_model', true}
+		out << SettingEntry{'ai', 'AI Assistant', 'API key', 'Optional for Ollama. Add a Bearer token if your server requires authentication.', 'ai_api_key', true}
 	}
 	out << SettingEntry{'ai', 'Agent / MCP', 'Enable MCP server', 'Lets Claude Code, Cursor, or Antigravity work in background tabs via antarjala --mcp', 'mcp_enabled', false}
 
@@ -701,6 +702,20 @@ fn setting_control(key string) voidptr {
 		'ai_model' {
 			setting_entry(key, s.ai_model, 'llama3.2')
 		}
+		'ai_api_key' {
+			line := hbox(6)
+			e := C.gtk_entry_new()
+			C.gtk_entry_set_visibility(e, 0)
+			C.gtk_entry_set_placeholder_text(e, cs(tr('API key (optional for Ollama)')))
+			pack(line, e, true, 0)
+			b := flat_button('Save key')
+			pointer(b)
+			add_class(b, 'act')
+			pack(line, b, false, 0)
+			connect(b, 'clicked', on_ai_save_key, e)
+			connect(e, 'activate', on_ai_save_key, e)
+			line
+		}
 		'open_store' {
 			act_button('Open the store', on_open_store)
 		}
@@ -720,6 +735,31 @@ fn setting_control(key string) voidptr {
 			sw
 		}
 	}
+}
+
+fn on_ai_save_key(_ voidptr, e voidptr) {
+	if !core_load() {
+		show_note('Install libantarjala_core.so for AI assistant')
+		return
+	}
+	key := entry_text(e).trim_space()
+	C.gtk_entry_set_text(e, c'')
+	req := json2.encode({
+		'op':       'ai_set_key'
+		'provider': app.settings.ai_provider
+		'key':      key
+	})
+	res := core_call(req)
+	obj := json2.decode[json2.Any](res) or {
+		show_note(res)
+		return
+	}.as_map()
+	err := (obj['error'] or { json2.Any('') }).str()
+	if err != '' {
+		show_note(err)
+		return
+	}
+	show_note(if key == '' { tr('API key cleared') } else { tr('API key saved privately') })
 }
 
 fn act_button(text string, handler voidptr) voidptr {

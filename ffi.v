@@ -77,6 +77,7 @@ fn C.g_idle_add(f voidptr, data voidptr) u32
 fn C.read(fd int, buf voidptr, n u64) i64
 fn C.close(fd int) int
 fn C.gtk_label_get_text(l voidptr) &char
+fn C.gtk_entry_set_visibility(entry voidptr, visible int)
 fn C.g_bytes_new(data voidptr, len uint) voidptr
 fn C.g_bytes_unref(b voidptr)
 fn C.g_error_free(e voidptr)
