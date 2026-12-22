@@ -17,11 +17,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install verified V 0.5.1 release
+      - name: Install verified V weekly.2026.50 release
         working-directory: ${{ runner.temp }}
         run: |
-          curl --fail --location --retry 3 https://github.com/vlang/v/releases/download/0.5.1/v_linux.zip -o v_linux.zip
-          echo "0c35c79343b308e0415619d8e6d8da340c6a24c18331123553cc686ffb18abf4  v_linux.zip" | sha256sum --check
+          curl --fail --location --retry 3 https://github.com/vlang/v/releases/download/weekly.2026.50/v_linux.zip -o v_linux.zip
+          echo "4d0a715a2aaf048249138f030771e550102efe4525cb259ef71e5e2c3b7cad29  v_linux.zip" | sha256sum --check
           unzip -q v_linux.zip
           echo "$RUNNER_TEMP/v" >> "$GITHUB_PATH"
       - name: Test provider catalog without GTK
