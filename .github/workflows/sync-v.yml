@@ -1,0 +1,38 @@
+name: V browser checks
+on:
+  push:
+    branches: [development/sync-core]
+  pull_request:
+    paths:
+      - '*.v'
+      - 'syncnative/**'
+      - '.github/workflows/sync-v.yml'
+permissions:
+  contents: read
+jobs:
+  v-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install verified V 0.5.1 release
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 https://github.com/vlang/v/releases/download/0.5.1/v_linux.zip -o v_linux.zip
+          echo "0c35c79343b308e0415619d8e6d8da340c6a24c18331123553cc686ffb18abf4  v_linux.zip" | sha256sum --check
+          unzip -q v_linux.zip
+          echo "$RUNNER_TEMP/v" >> "$GITHUB_PATH"
+      - name: Test provider catalog without GTK
+        run: |
+          mkdir "$RUNNER_TEMP/catalog"
+          cp sync_provider.v sync_provider_test.v "$RUNNER_TEMP/catalog/"
+          v test "$RUNNER_TEMP/catalog"
+      - name: Test download privacy and history clearing
+        run: |
+          mkdir "$RUNNER_TEMP/downloads"
+          cp store.v downloads_test.v "$RUNNER_TEMP/downloads/"
+          v test "$RUNNER_TEMP/downloads"
+      - name: Type-check bridge without linking private Rust library
+        run: v -check -shared syncnative/native.v

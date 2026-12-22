@@ -207,6 +207,10 @@ fn load_hidden() map[string][]Hidden {
 	return json2.decode[map[string][]Hidden](read_file('hidden.json')) or { map[string][]Hidden{} }
 }
 
+fn unfinished_downloads(downloads []Download) []Download {
+	return downloads.filter(!it.done)
+}
+
 fn downloads_for_disk(downloads []Download) []Download {
 	return downloads.filter(!it.private)
 }

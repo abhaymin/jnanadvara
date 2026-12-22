@@ -135,11 +135,3 @@ fn test_closed_tab_recovery_is_bounded_and_excludes_private_and_non_web_pages() 
 	assert last.url == 'https://example.org/104'
 	assert closed_for_disk(restored) == restored
 }
-
-fn test_private_downloads_are_not_persisted() {
-	normal := Download{url: 'https://example.org/file', path: 'normal.bin'}
-	private_download := Download{path: 'private.bin', private: true}
-	saved := downloads_for_disk([normal, private_download])
-	assert saved == [normal]
-	assert !json2.encode(saved).contains('private.bin')
-}

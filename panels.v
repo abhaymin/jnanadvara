@@ -238,6 +238,9 @@ fn toggle_bookmark(id u64) {
 fn downloads_panel() {
 	panel_head('Downloads')
 	panel_list('Search downloads')
+	if !app.downloads.any(it.done) {
+		return
+	}
 	clear_button := flat_button('Clear finished')
 	C.gtk_widget_set_halign(clear_button, C.GTK_ALIGN_START)
 	connect(clear_button, 'clicked', on_clear_finished_downloads, unsafe { nil })
@@ -245,7 +248,7 @@ fn downloads_panel() {
 }
 
 fn on_clear_finished_downloads(_ voidptr, _ voidptr) {
-	app.downloads = app.downloads.filter(!it.done)
+	app.downloads = unfinished_downloads(app.downloads)
 	save_now()
 	close_panel()
 }
