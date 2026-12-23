@@ -32,7 +32,7 @@ jobs:
       - name: Test download privacy and history clearing
         run: |
           mkdir "$RUNNER_TEMP/downloads"
-          cp store.v downloads_test.v "$RUNNER_TEMP/downloads/"
+          cp store.v downloads_test.v download_guard.v download_guard_test.v "$RUNNER_TEMP/downloads/"
           v test "$RUNNER_TEMP/downloads"
       - name: Type-check bridge without linking private Rust library
         run: v -check -shared syncnative/native.v
