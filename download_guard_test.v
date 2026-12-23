@@ -18,3 +18,9 @@ fn test_download_guard() {
 	assert hash == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
 	assert report_address(hash) == 'https://www.virustotal.com/gui/file/' + hash
 }
+
+fn test_scan_results() {
+	assert scan_label(0) == 'No detections reported'
+	assert scan_label(1) == 'Detection reported'
+	assert scan_label(2) == 'Scan unavailable'
+}

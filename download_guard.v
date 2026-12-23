@@ -40,3 +40,11 @@ fn download_hash(path string) !string {
 	}
 	return digest.sum([]u8{}).hex()
 }
+
+fn scan_label(code int) string {
+	return match code {
+		0 { 'No detections reported' }
+		1 { 'Detection reported' }
+		else { 'Scan unavailable' }
+	}
+}

@@ -124,6 +124,7 @@ mut:
 	bookmarks       []Bookmark
 	hidden          map[string][]Hidden
 	downloads       []Download
+	download_scans  map[string]string
 	system_dark     bool
 	full            bool // the window is in full screen
 	saving          bool
