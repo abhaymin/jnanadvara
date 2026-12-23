@@ -48,7 +48,15 @@ fn on_list_search(e voidptr, _ voidptr) {
 fn on_list_row(_ voidptr, row voidptr, _ voidptr) {
 	match app.panel_open {
 		'history', 'bookmarks' { go_to(get_str(row, c'url')) }
-		'downloads' { launch(get_str(row, c'path')) }
+		'downloads' {
+			path := get_str(row, c'path')
+			if direct_download(path) && os.is_file(path) && !os.is_link(path)
+				&& app.downloads.any(it.done && it.path == path) {
+				launch(path)
+			} else {
+				show_note('Direct open blocked. Review this download in its folder.')
+			}
+		}
 		else {}
 	}
 }
@@ -256,8 +264,15 @@ fn on_clear_finished_downloads(_ voidptr, _ voidptr) {
 fn fill_downloads(text string) {
 	for d in app.downloads.reverse().filter(matches(text, it.path)) {
 		show := C.gtk_button_new_with_label(cs(tr('Show in Folder')))
-		r := list_line(os.file_name(d.path), '${tr(if d.done { 'Done' } else { 'Stopped' })} · ${host(d.url)}',
-			[show])
+		mut buttons := [show]
+		if can_report(d.path) {
+			check := C.gtk_button_new_with_label(cs('Send SHA-256 to VirusTotal'))
+			set_str(check, c'path', d.path)
+			connect(check, 'clicked', on_report_download, unsafe { nil })
+			buttons << check
+		}
+		status := if !d.done { tr('Stopped') } else if !direct_download(d.path) { 'Review in folder' } else { tr('Done') }
+		r := list_line(os.file_name(d.path), '${status} · ${host(d.url)}', buttons)
 		set_str(r, c'path', d.path)
 		set_str(show, c'path', os.dir(d.path))
 		connect(show, 'clicked', on_show_folder, unsafe { nil })
@@ -778,4 +793,37 @@ fn on_pill_done(_ voidptr) int {
 fn on_download_failed(_ voidptr, err &C.GError, _ voidptr) {
 	show_note(fill('Download stopped: {why}', {'why': vstr(err.message)}))
 	C.gtk_widget_hide(app.pill)
+}
+
+fn can_report(path string) bool {
+	t := tab(active_id()) or { return false }
+	return app.downloads.any(it.path == path && report_allowed(it.done, it.private, t.private))
+		&& !app.downloads.any(it.path == path && it.private)
+}
+
+fn on_report_download(b voidptr, _ voidptr) {
+	path := get_str(b, c'path')
+	if !can_report(path) {
+		return
+	}
+	j := &Job{
+		then: fn [path] (hash string, fail string) {
+			if fail != '' {
+				show_note('Could not read download. No report requested.')
+			} else if can_report(path) {
+				go_to(report_address(hash))
+			}
+		}
+	}
+	app.jobs << j
+	spawn hash_job(path, j)
+}
+
+fn hash_job(path string, j &Job) {
+	mut m := unsafe { j }
+	m.out = download_hash(path) or {
+		m.fail = 'read'
+		''
+	}
+	C.g_idle_add(on_job_done, voidptr(j))
 }
