@@ -103,14 +103,7 @@ fn core_call(req string) string {
 	if !core_load() {
 		return '{"error":"core unavailable"}'
 	}
-	if !app.core.opened {
-		app.core.opened = true
-		init_req := json2.encode({'op': 'open', 'dir': home(), 'lang': app.settings.language})
-		ans0 := app.core.call(cs(init_req))
-		if ans0 != unsafe { nil } {
-			app.core.free(ans0)
-		}
-	}
+	core_open()
 	ans := app.core.call(cs(req))
 	if ans == unsafe { nil } {
 		return '{"error":"null response"}'
@@ -120,45 +113,225 @@ fn core_call(req string) string {
 	return out
 }
 
-fn bw_connected() bool {
-	if !core_load() {
-		return false
+fn core_open() {
+	if app.core.opened {
+		return
 	}
-	res := json2.decode[json2.Any](core_call('{"op":"vault_status"}')) or { return false }
-	return res.as_map()['bw_connected'] or { json2.Any(false) }.bool()
+	app.core.opened = true
+	init_req := json2.encode({'op': 'open', 'dir': home(), 'lang': app.settings.language})
+	ans := app.core.call(cs(init_req))
+	if ans != unsafe { nil } {
+		app.core.free(ans)
+	}
 }
 
-fn bw_account_desc() string {
+// A core call that may take a while (the network, a password's key), off the window's thread.
+fn core_do(req string, then fn (out string, fail string)) {
+	if !core_load() {
+		then('', 'missing')
+		return
+	}
+	core_open()
+	job_start('', &Job{
+		input: req
+		then:  then
+	})
+}
+
+// ---- Bitwarden and Vaultwarden, signed in to directly through the core ----
+
+const bw_servers = [['https://vault.bitwarden.com', 'Bitwarden US'],
+	['https://vault.bitwarden.eu', 'Bitwarden EU'], ['', 'Custom']]
+
+// Which of them an address is: any but Bitwarden's own two is your own server.
+fn bw_server_choice(server string) string {
+	return if bw_servers.any(it[0] == server) { server } else { '' }
+}
+
+fn bw_server_ok(server string) bool {
+	if server.starts_with('https://') {
+		return host(server) != ''
+	}
+	return server.starts_with('http://') && host(server) in ['127.0.0.1', 'localhost']
+}
+
+struct BwStatus {
+	bw_connected bool
+	bw_unlocked  bool
+	bw_email     string
+	bw_count     int
+}
+
+fn bw_status() BwStatus {
+	if !core_load() {
+		return BwStatus{}
+	}
+	return json2.decode[BwStatus](core_call('{"op":"vault_status"}')) or { BwStatus{} }
+}
+
+fn bw_account_desc(bw BwStatus) string {
 	if !core_load() {
 		return 'Install libantarjala_core.so for direct Bitwarden / Vaultwarden sign-in'
 	}
-	res := json2.decode[json2.Any](core_call('{"op":"vault_status"}')) or { return 'Not signed in' }
-	m := res.as_map()
-	if (m['bw_connected'] or { json2.Any(false) }).bool() {
-		email := (m['bw_email'] or { json2.Any('') }).str()
-		if (m['bw_unlocked'] or { json2.Any(false) }).bool() {
-			n := (m['bw_count'] or { json2.Any(0) }).int()
-			return fill('Signed in as {email} ({n} logins)', {'email': email, 'n': n.str()})
-		}
-		return fill('Signed in as {email} (locked)', {'email': email})
+	if bw.bw_unlocked {
+		return fill('Signed in as {email} ({n} logins)', {'email': bw.bw_email, 'n': bw.bw_count.str()})
 	}
-	return 'Not signed in'
+	return fill('Signed in as {email} (locked)', {'email': bw.bw_email})
+}
+
+struct BwLogin {
+	op                  string = 'bw_login'
+	server              string
+	email               string
+	password            string
+	ca_pem              string
+	two_factor_provider int
+	two_factor_token    string
+}
+
+// What the box named `part` in Settings says; a secret one is emptied as it is read.
+fn take_box(part string, empty bool) string {
+	e := C.search_named(app.set_page, cs(part))
+	if e == unsafe { nil } {
+		return ''
+	}
+	said := entry_text(e).clone()
+	if empty {
+		C.gtk_entry_set_text(e, c'')
+	}
+	return said
+}
+
+fn on_bw_login(_ voidptr, _ voidptr) {
+	if app.bw_busy {
+		return
+	}
+	s := app.settings
+	if !bw_server_ok(s.bitwarden_server) {
+		show_note('Server URL must start with https://')
+		return
+	}
+	code := take_box('bw-code', true).trim_space()
+	if app.bw_factors.len > 0 && code == '' {
+		return
+	}
+	if app.bw_factors.len == 0 {
+		app.bw_pass = take_box('bw-password', true)
+	}
+	bw_begin('Signing in…')
+	core_do(json2.encode(BwLogin{
+		server:              s.bitwarden_server
+		email:               s.bitwarden_email
+		password:            app.bw_pass
+		ca_pem:              s.bitwarden_ca_pem
+		two_factor_provider: if app.bw_factors.len == 0 || 0 in app.bw_factors { 0 } else { app.bw_factors[0] }
+		two_factor_token:    code
+	}), fn (out string, fail string) {
+		app.bw_busy = false
+		m := jmap(json2.decode[json2.Any](out) or { json2.null })
+		app.bw_factors = jarr(m['two_factor'] or { json2.null }).map(jat(it, 'id').int())
+		if app.bw_factors.len > 0 {
+			app.bw_say = tr('Enter your two-factor code to finish signing in')
+		} else {
+			app.bw_pass = ''
+			app.bw_say = ''
+			if jbool(m['ok'] or { json2.null }) or { false } {
+				passkey_opened()
+				show_note(fill('Signed in to Bitwarden ({n} logins)', {'n': (m['count'] or { json2.Any(0) }).int().str()}))
+			} else {
+				app.bw_say = 'Bitwarden: ${jstr(m['error'] or { json2.Any(fail) })}'
+			}
+		}
+		// The core wrote the settings file too, with only what it knows of.
+		save_soon()
+		settings_soon()
+	})
+}
+
+fn on_bw_unlock(_ voidptr, _ voidptr) {
+	if app.bw_busy {
+		return
+	}
+	typed := take_box('bw-password', true)
+	bw_begin('Checking…')
+	core_do(json2.encode({
+		'op':       'vault_unlock'
+		'keeper':   'bitwarden'
+		'password': typed
+	}), fn (out string, fail string) {
+		app.bw_busy = false
+		passkey_opened()
+		bw_said(out, fail, 'Unlocked Bitwarden ({n} logins)')
+	})
 }
 
 fn on_bw_sync(_ voidptr, _ voidptr) {
-	if !core_load() {
-		return
-	}
-	res := json2.decode[json2.Any](core_call('{"op":"bw_sync"}')) or { return }
-	m := res.as_map()
-	if (m['ok'] or { json2.Any(false) }).bool() {
-		n := (m['count'] or { json2.Any(0) }).int()
-		show_note(fill('Synced {n} logins from Bitwarden', {'n': n.str()}))
+	core_do('{"op":"bw_sync"}', fn (out string, fail string) {
+		bw_said(out, fail, 'Synced {n} logins from Bitwarden')
+	})
+}
+
+fn bw_begin(what string) {
+	app.bw_busy = true
+	app.bw_say = tr(what)
+	settings_soon()
+}
+
+fn bw_said(out string, fail string, done string) {
+	m := jmap(json2.decode[json2.Any](out) or { json2.null })
+	if jbool(m['ok'] or { json2.null }) or { false } {
+		app.bw_say = ''
+		show_note(fill(done, {'n': (m['count'] or { json2.Any(0) }).int().str()}))
 	} else {
-		why := (m['error'] or { json2.Any('failed') }).str()
-		show_note('Bitwarden: ${why}')
+		app.bw_say = 'Bitwarden: ${jstr(m['error'] or { json2.Any(fail) })}'
+		show_note(app.bw_say)
 	}
 	settings_soon()
+}
+
+// What an adapter is asked, as the core is asked it.
+struct BwAsk {
+	op   string
+	id   string
+	url  string
+	name string
+	user string
+	pass string
+}
+
+fn bw_ask(args []string, input string) string {
+	at := fn [args] (i int) string {
+		return if i < args.len { args[i] } else { '' }
+	}
+	return json2.encode(match at(0) {
+		'list' { BwAsk{ op: 'vault_list', url: at(1) } }
+		'get' { BwAsk{ op: 'vault_get', id: at(1), url: at(2) } }
+		else { BwAsk{ op: 'vault_save', url: at(1), name: host(at(1)), user: at(2), id: at(3), pass: input } }
+	})
+}
+
+struct BwItem {
+	id   string
+	user string
+	uris []string
+}
+
+// The core's answer, as an adapter gives it: what it says, or why not.
+fn bw_answer(args []string, out string) (string, string) {
+	all := json2.decode[json2.Any](out) or { return '', "its list didn't read" }
+	if jbool(jat(all, 'locked')) or { false } {
+		return '', 'locked'
+	}
+	why := jstr(jat(all, 'error'))
+	if why != '' {
+		return '', if why.ends_with('locked') { 'locked' } else { why }
+	}
+	return match args[0] {
+		// The core has matched them to this page already, by each sign-in's own rule.
+		'list' { json2.encode(jarr(jat(all, 'items')).map(BwItem{jstr(jat(it, 'id')), jstr(jat(it, 'user')), [args[1]]})), '' }
+		'get' { jstr(jat(all, 'pass')), '' }
+		else { '', '' }
+	}
 }
 
 fn on_bw_lock(_ voidptr, _ voidptr) {
@@ -172,6 +345,8 @@ fn on_bw_lock(_ voidptr, _ voidptr) {
 fn on_bw_logout(_ voidptr, _ voidptr) {
 	if core_load() {
 		core_call('{"op":"bw_logout"}')
+		passkey_keep_key()
+		app.bw_factors, app.bw_pass, app.bw_say = []int{}, '', ''
 		show_note('Signed out of Bitwarden')
 		settings_soon()
 	}
@@ -184,6 +359,9 @@ const keeper_pass = $embed_file('shared/keepers/pass.sh').to_string()
 
 // What Settings and the offers call the chosen app.
 fn app_name() string {
+	if keeper() == 'bitwarden' {
+		return 'Bitwarden'
+	}
 	for a in keeper_apps {
 		if a[0] == app.settings.password_app {
 			return a[1]
@@ -301,16 +479,31 @@ mut:
 }
 
 fn app_do(args []string, input string, wait int, then fn (out string, fail string)) {
+	if keeper() == 'bitwarden' {
+		core_do(bw_ask(args, input), fn [args, then] (out string, fail string) {
+			if fail != '' {
+				then('', fail)
+				return
+			}
+			said, why := bw_answer(args, out)
+			then(said, why)
+		})
+		return
+	}
 	cmd := adapter() or {
 		then('', 'missing')
 		return
 	}
-	j := &Job{
+	job_start(cmd, &Job{
 		args:  args
 		input: input
 		wait:  wait
 		then:  then
-	}
+	})
+}
+
+// `cmd` is the adapter to run; none asks the core, with `input`.
+fn job_start(cmd string, j &Job) {
 	// Kept in `app` while GLib alone holds it, out of the collector's sight.
 	app.jobs << j
 	spawn job_run(cmd, j)
@@ -318,7 +511,11 @@ fn app_do(args []string, input string, wait int, then fn (out string, fail strin
 
 fn job_run(cmd string, j &Job) {
 	mut m := unsafe { j }
-	m.out, m.fail = run_adapter(cmd, j.args, j.input, j.wait)
+	if cmd == '' {
+		m.out = core_call(j.input)
+	} else {
+		m.out, m.fail = run_adapter(cmd, j.args, j.input, j.wait)
+	}
 	C.g_idle_add(on_job_done, voidptr(j))
 }
 
@@ -388,23 +585,23 @@ fn check_keeper() {
 	})
 }
 
-// A script for the sign-in script's own world.
-fn forms_js(id u64, js string) {
+// A script for the sign-in script's own world, for a page at `url` only.
+fn forms_js(id u64, url string, js string) {
 	t := tab(id) or { return }
 	if t.view != unsafe { nil } {
-		C.webkit_web_view_evaluate_javascript(t.view, cs(js), -1, voidptr(cs(forms_world)),
+		C.webkit_web_view_evaluate_javascript(t.view, cs(only_at(url, js)), -1, voidptr(cs(forms_world)),
 			unsafe { nil }, unsafe { nil }, unsafe { nil }, unsafe { nil })
 	}
 }
 
 // The menu under a sign-in field: the accounts, or a way to unlock the app.
-fn show_accounts(id u64, users []string, locked string) {
+fn show_accounts(id u64, url string, users []string, locked string) {
 	l := if locked == '' { 'null' } else { json2.encode(locked) }
-	forms_js(id, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l})')
+	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l})')
 }
 
-fn fill_form(id u64, user string, pass string) {
-	forms_js(id, 'window.__searchFill && window.__searchFill(${json2.encode(user)}, ${json2.encode(pass)})')
+fn fill_form(id u64, url string, user string, pass string) {
+	forms_js(id, url, 'window.__searchFill && window.__searchFill(${json2.encode(user)}, ${json2.encode(pass)})')
 }
 
 // What the page's sign-in script says.
@@ -412,7 +609,7 @@ fn vault_message(id u64, text string) {
 	m := json2.decode[FormSaid](text) or { return }
 	t := tab(id) or { return }
 	h := host(t.url)
-	if h == '' || t.view == unsafe { nil }
+	if h == '' || t.view == unsafe { nil } || !on_page(id, t.url)
 		|| !(t.url.starts_with('https://') || t.url.starts_with('http://')) {
 		return
 	}
@@ -429,17 +626,17 @@ fn vault_message(id u64, text string) {
 		}
 		'focus' {
 			if k == 'browser' {
-				show_accounts(id, load_accounts().filter(it.host == h).map(it.user), '')
+				show_accounts(id, url, load_accounts().filter(it.host == h).map(it.user), '')
 				return
 			}
-			app_list(url, fn [id] (items []Item, fail string) {
+			app_list(url, fn [id, url] (items []Item, fail string) {
 				match fail {
 					'' {
 						app.vault_items[id.str()] = items
-						show_accounts(id, items.map(it.user), '')
+						show_accounts(id, url, items.map(it.user), '')
 					}
 					'locked' {
-						show_accounts(id, []string{}, app_name())
+						show_accounts(id, url, []string{}, app_name())
 					}
 					else {
 						say_fail(fail)
@@ -450,7 +647,7 @@ fn vault_message(id u64, text string) {
 		'fill' {
 			if k == 'browser' {
 				pass := lookup_password(h, m.user) or { return }
-				fill_form(id, m.user, pass)
+				fill_form(id, url, m.user, pass)
 				return
 			}
 			items := app.vault_items[id.str()] or { return }
@@ -460,14 +657,18 @@ fn vault_message(id u64, text string) {
 			if !item.uris.any(same_site(h, it)) {
 				return
 			}
-			app_do(['get', item.id], '', 20, fn [id, h, user] (out string, fail string) {
+			// The core checks the page again; an adapter only takes the id.
+			mut args := ['get', item.id]
+			if k == 'bitwarden' {
+				args << url
+			}
+			app_do(args, '', 20, fn [id, url, user] (out string, fail string) {
 				if fail != '' {
 					say_fail(fail)
 					return
 				}
-				t := tab(id) or { return }
-				if host(t.url) == h {
-					fill_form(id, user, out.all_before('\n').trim_right('\r'))
+				if on_page(id, url) {
+					fill_form(id, url, user, out.all_before('\n').trim_right('\r'))
 				}
 			})
 		}
@@ -481,6 +682,9 @@ fn vault_message(id u64, text string) {
 						say_fail(fail)
 					}
 				})
+			} else if k == 'bitwarden' {
+				open_settings()
+				show_section('passwords')
 			}
 		}
 		else {}
@@ -509,7 +713,7 @@ fn moved_on(id u64) {
 				show_note(if ok { 'Saved to your keyring' } else { "The keyring didn't take it" })
 			}
 		}
-		'app' {
+		'app', 'bitwarden' {
 			url := 'https://${p.host}/'
 			app_list(url, fn [p, url, who, site] (items []Item, fail string) {
 				if fail != '' {
@@ -560,6 +764,9 @@ fn passwords_panel() {
 	connect(hibp_btn, 'clicked', on_pw_hibp_check, unsafe { nil })
 	pack(bar, hibp_btn, false, 0)
 	pack(app.panel, bar, false, 0)
+	if keeper() == 'bitwarden' {
+		return
+	}
 	hint := label(fill('Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.', {}))
 	add_class(hint, 'sub')
 	C.gtk_label_set_line_wrap(hint, 1)
@@ -590,6 +797,20 @@ fn on_pw_hibp_check(_ voidptr, _ voidptr) {
 }
 
 fn fill_passwords(text string) {
+	if keeper() == 'bitwarden' {
+		all := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_search', 'text': text}))) or { return }
+		if jbool(jat(all, 'locked')) or { false } {
+			list_line(fill('{name} is locked', {'name': 'Bitwarden'}), '', [])
+			return
+		}
+		for item in jarr(jat(all, 'items')) {
+			copy_button := icon_flat_button('Copy Password', 'copy')
+			set_str(copy_button, c'id', jstr(jat(item, 'id')))
+			connect(copy_button, 'clicked', on_copy_password, unsafe { nil })
+			list_line('${jstr(jat(item, 'name'))} · ${jstr(jat(item, 'user'))}', jstr(jat(item, 'host')), [copy_button])
+		}
+		return
+	}
 	low := text.to_lower()
 	for acc in load_accounts() {
 		if !'${acc.host} ${acc.user}'.to_lower().contains(low) {
@@ -614,12 +835,41 @@ fn fill_passwords(text string) {
 }
 
 fn on_copy_password(b voidptr, _ voidptr) {
-	pass := lookup_password(get_str(b, c'host'), get_str(b, c'user')) or { return }
+	id := get_str(b, c'id')
+	pass := if id != '' {
+		said, why := bw_answer(['get', id], core_call(bw_ask(['get', id], '')))
+		if why != '' {
+			say_fail(why)
+			return
+		}
+		said
+	} else {
+		lookup_password(get_str(b, c'host'), get_str(b, c'user')) or { return }
+	}
+	copy_secret(pass)
+}
+
+fn copy_secret(pass string) {
 	C.gtk_clipboard_set_text(clipboard(), cs(pass), -1)
 	app.clip_pass = pass
 	secs := if app.settings.vault_clipboard_seconds > 0 { app.settings.vault_clipboard_seconds } else { 30 }
 	show_note(fill('Copied. The clipboard forgets it in {n} seconds.', {'n': secs.str()}))
 	C.g_timeout_add_seconds(secs, on_clipboard_forget, unsafe { nil })
+}
+
+fn on_generate_password(_ voidptr, _ voidptr) {
+	generate('{"op":"vault_generate"}')
+}
+
+fn on_generate_passphrase(_ voidptr, _ voidptr) {
+	generate('{"op":"vault_generate","words":6}')
+}
+
+fn generate(req string) {
+	made := jstr(jat(json2.decode[json2.Any](core_call(req)) or { json2.null }, 'password'))
+	if made != '' {
+		copy_secret(made)
+	}
 }
 
 fn on_clipboard_forget(_ voidptr) int {

@@ -294,3 +294,77 @@ static inline void search_key(GtkWidget *window, guint keyval, guint state) {
 	}
 	g_free(keys);
 }
+
+/* Chips one after another, on to the next line where they no longer fit. GtkFlowBox sets them in
+   columns, each as wide as its widest, which leaves holes between short ones. */
+typedef struct { GtkBox box; } SearchFlow;
+typedef struct { GtkBoxClass parent; } SearchFlowClass;
+G_DEFINE_TYPE(SearchFlow, search_flow, GTK_TYPE_BOX)
+#define SEARCH_FLOW_GAP 4
+
+static int search_flow_lay(GtkWidget *w, int width, GtkAllocation *at) {
+	gboolean rtl = gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL;
+	int x = 0, y = 0, line = 0;
+	GList *all = gtk_container_get_children(GTK_CONTAINER(w)), *from = all;
+	/* Every chip as tall as the tallest: scripts differ in height, and the lines keep one step. */
+	for (GList *l = all; l; l = l->next) {
+		GtkRequisition n;
+		gtk_widget_get_preferred_size(l->data, NULL, &n);
+		line = MAX(line, n.height);
+	}
+	for (GList *l = all;; l = l->next) {
+		GtkRequisition n = { 0, 0 };
+		if (l) gtk_widget_get_preferred_size(l->data, NULL, &n);
+		if (!l || (x > 0 && x + n.width > width)) {
+			for (int cx = 0; at && from != l; from = from->next) {
+				GtkRequisition c;
+				gtk_widget_get_preferred_size(from->data, NULL, &c);
+				int cw = MIN(c.width, width);
+				GtkAllocation a = { at->x + (rtl ? width - cx - cw : cx), at->y + y, cw, line };
+				gtk_widget_size_allocate(from->data, &a);
+				cx += cw + SEARCH_FLOW_GAP;
+			}
+			from = l;
+			y += line + (l ? SEARCH_FLOW_GAP : 0);
+			x = 0;
+		}
+		if (!l) break;
+		x += n.width + SEARCH_FLOW_GAP;
+	}
+	g_list_free(all);
+	return y;
+}
+static GtkSizeRequestMode search_flow_mode(GtkWidget *w) { return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH; }
+static void search_flow_width(GtkWidget *w, int *min, int *nat) {
+	*min = *nat = 0;
+	GList *all = gtk_container_get_children(GTK_CONTAINER(w));
+	for (GList *l = all; l; l = l->next) {
+		int n;
+		gtk_widget_get_preferred_width(l->data, NULL, &n);
+		*min = MAX(*min, n);
+	}
+	*nat = *min;
+	g_list_free(all);
+}
+static void search_flow_width_for(GtkWidget *w, int height, int *min, int *nat) { search_flow_width(w, min, nat); }
+static void search_flow_height_for(GtkWidget *w, int width, int *min, int *nat) { *min = *nat = search_flow_lay(w, width, NULL); }
+static void search_flow_height(GtkWidget *w, int *min, int *nat) {
+	int m, n;
+	search_flow_width(w, &m, &n);
+	search_flow_height_for(w, m, min, nat);
+}
+static void search_flow_allocate(GtkWidget *w, GtkAllocation *a) {
+	gtk_widget_set_allocation(w, a);
+	search_flow_lay(w, a->width, a);
+}
+static void search_flow_class_init(SearchFlowClass *k) {
+	GtkWidgetClass *w = GTK_WIDGET_CLASS(k);
+	w->get_request_mode = search_flow_mode;
+	w->get_preferred_width = search_flow_width;
+	w->get_preferred_height = search_flow_height;
+	w->get_preferred_height_for_width = search_flow_height_for;
+	w->get_preferred_width_for_height = search_flow_width_for; /* GtkBox's would add the chips up. */
+	w->size_allocate = search_flow_allocate;
+}
+static void search_flow_init(SearchFlow *f) {}
+static GtkWidget *search_flow_new(void) { return g_object_new(search_flow_get_type(), NULL); }

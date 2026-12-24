@@ -118,6 +118,8 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	connect(ucm, 'script-message-received::searchForms', on_forms, ptr(id))
 	C.webkit_user_content_manager_register_script_message_handler_in_world(ucm, c'searchForms',
 		cs(forms_world))
+	connect(ucm, 'script-message-received::searchPasskey', on_passkey, ptr(id))
+	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchPasskey')
 	connect(ucm, 'script-message-received::searchPeek', on_peek, ptr(id))
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchPeek')
 	connect(ucm, 'script-message-received::searchRead', on_read, ptr(id))
@@ -260,6 +262,9 @@ fn on_load_changed(v voidptr, event int, data voidptr) {
 	if event == C.WEBKIT_LOAD_STARTED || event == C.WEBKIT_LOAD_COMMITTED {
 		tune(v, h)
 		if event == C.WEBKIT_LOAD_COMMITTED {
+			mut t := tab(id) or { return }
+			t.loaded = vstr(C.webkit_web_view_get_uri(v)).clone()
+			passkey_gone(id)
 			moved_on(id)
 		}
 	} else if event == C.WEBKIT_LOAD_FINISHED {
@@ -316,6 +321,10 @@ fn add_scripts(ucm voidptr) {
 	add_script(ucm, ease_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, veil_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
+	// WebKitGTK has no passkeys: the page gets ours, before its own scripts.
+	if keeper() == 'bitwarden' {
+		user_script(ucm, passkeys_js, false, true, [], [], false)
+	}
 	// The sign-in script, top frame only, in a world of its own; none when an extension keeps passwords.
 	if keeper() != 'extension' {
 		s := C.webkit_user_script_new_for_world(cs(forms_js), C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
@@ -503,6 +512,7 @@ fn close_peek() {
 		return
 	}
 	mut t := app.peek
+	passkey_gone(t.id)
 	app.peek = unsafe { nil }
 	C.gtk_widget_hide(app.peek_card)
 	drop_view(mut t)

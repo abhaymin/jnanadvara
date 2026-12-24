@@ -24,6 +24,7 @@ mut:
 	original   string // the address before Translate Page, for Show Original
 	read       f32    // how far down its page you are, nought to one
 	loads      u32    // page loads finished (the self-test waits on it)
+	loaded     string // the address its page was loaded from; `url` may be ahead, a page still on its way
 }
 
 fn (t &Tab) name() string {
@@ -157,8 +158,17 @@ mut:
 	offering        bool
 	vault_pending   Pending
 	offer_do        fn () = unsafe { nil } // what the offer's button does
+	passkey         &PasskeyAsk = unsafe { nil } // a page waiting for a passkey
+	passkey_card    voidptr
+	passkey_code    string // what only the top frame of `passkey_code_tab` was told
+	passkey_code_tab u64
+	passkey_code_url string
 	jobs            []&Job // password-manager calls under way
 	vault_items     map[string][]Item // what a password manager's app listed for each tab's site
+	bw_factors      []int  // the two-factor ways the Bitwarden server takes, while it waits for a code
+	bw_pass         string // the master password while it does, forgotten once signed in or refused
+	bw_busy         bool
+	bw_say          string // how signing in or unlocking stands, said under its boxes
 	clip_pass       string
 	blur_region     []i64
 	next_group      int
@@ -546,6 +556,15 @@ fn build() {
 	pack(app.offer, offer_no, false, 0)
 	C.gtk_widget_set_no_show_all(app.offer, 1)
 	C.gtk_overlay_add_overlay(overlay, app.offer)
+
+	// A page asks for a passkey (passkeys.v): over the offers, and out of the page's reach.
+	app.passkey_card = vbox(10)
+	add_class(app.passkey_card, 'offer')
+	part_name(app.passkey_card, 'passkey')
+	C.gtk_widget_set_halign(app.passkey_card, C.GTK_ALIGN_CENTER)
+	C.gtk_widget_set_valign(app.passkey_card, C.GTK_ALIGN_END)
+	C.gtk_widget_set_no_show_all(app.passkey_card, 1)
+	C.gtk_overlay_add_overlay(overlay, app.passkey_card)
 
 	app.ai_dock = vbox(8)
 	add_class(app.ai_dock, 'panel')
@@ -1012,6 +1031,8 @@ label.gbar { min-width: 3px; min-height: 14px; border-radius: 2px; font-size: 1p
    the solid border GTK draws is in the colour of the window. */
 window.search > .titlebar { min-height: 0; padding: 0; margin: 0; border: none; box-shadow: none; background: none; }
 window.search.solid-csd decoration { background-color: @frame; background-image: none; box-shadow: none; }
+/* Filling the screen it has no edge, so no line round it. */
+window.search.maximized paned.frame, window.search.fullscreen paned.frame { border: none; }
 .rows row.group entry, .chip.group entry {
   min-height: 22px; padding: 0 6px; border: none; box-shadow: none; border-radius: 6px;
   background-color: @wash; color: @ink; font-size: 12.5px;
@@ -1149,6 +1170,9 @@ button.swatch {
   margin: 8px 8px 0 8px; padding: 0 14px; min-height: 52px; border-radius: 10px;
   background-color: @ground; border: 1px solid @hairline; color: @ink;
 }
+/* The card below it starts at the column: so does the bar. */
+.column-left .storebar { margin-left: 0; }
+.column-right .storebar { margin-right: 0; }
 .storebar .glyph { color: @muted; }
 .storebar label.head { font-size: 13px; font-weight: 500; }
 .storebar label.sub { font-size: 12px; color: @setmuted; }
@@ -1324,6 +1348,8 @@ fn apply_card() {
 	C.gtk_widget_set_margin_bottom(app.sheet, gap)
 	C.gtk_widget_set_margin_start(app.sheet, if beside && !right { 0 } else { gap })
 	C.gtk_widget_set_margin_end(app.sheet, if beside && right { 0 } else { gap })
+	set_class(app.window, 'column-left', on && beside && !right)
+	set_class(app.window, 'column-right', on && beside && right)
 	C.gtk_widget_queue_draw(app.window)
 }
 
@@ -1837,6 +1863,12 @@ fn mark(l Line) voidptr {
 		add_class(i, 'icon')
 		return i
 	}
+	if l.letter == '' {
+		// A blank tab is where you search.
+		g := drawn('search', 15)
+		add_class(g, 'gear')
+		return g
+	}
 	m := C.gtk_label_new(cs(l.letter))
 	add_class(m, 'mark')
 	C.gtk_widget_set_valign(m, C.GTK_ALIGN_CENTER)
@@ -2121,6 +2153,9 @@ fn show_tab(id u64) {
 		sync_split_blank_prompts()
 	}
 	C.gtk_window_set_title(app.window, cs('${t.name()} — Jñānadvāra'))
+	if app.passkey != unsafe { nil } {
+		passkey_soon()
+	}
 	// Behind the sidebar follows the front tab, so the background is looked at every time.
 	paint_wall()
 	render()
@@ -2197,6 +2232,7 @@ fn close_tab(id u64) {
 		s.active = s.splits[beside].filter(it != id)[0]
 	}
 	i := s.tabs.map(it.id).index(id)
+	passkey_gone(id)
 	mut t := s.tabs[i]
 	s.tabs.delete(i)
 	normalize(mut s)

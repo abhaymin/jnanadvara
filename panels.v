@@ -568,7 +568,6 @@ fn set_setting(key string, v string) {
 		'ai_provider' { app.settings.ai_provider = v }
 		'ai_endpoint' { app.settings.ai_endpoint = v.trim_space().trim_right('/') }
 		'ai_model' { app.settings.ai_model = v.trim_space() }
-		'mcp_enabled' { app.settings.mcp_enabled = on }
 		'hide_new_tab_row' { app.settings.hide_new_tab_row = on }
 		'tiles' { app.settings.tiles = on }
 		'page_card' { app.settings.page_card = v == 'card' }
@@ -579,18 +578,21 @@ fn set_setting(key string, v string) {
 		'vault_lock_minutes' { app.settings.vault_lock_minutes = if v.is_int() { v.u32() } else { 15 } }
 		'vault_clipboard_seconds' { app.settings.vault_clipboard_seconds = if v.is_int() { v.u32() } else { 30 } }
 		'vault_require_https' { app.settings.vault_require_https = on }
+		'passkey_password' {
+			app.settings.passkey_password = on
+			passkey_keep_key()
+		}
 		'bitwarden_server' {
-			clean := v.trim_space().trim_right('/')
-			if clean.starts_with('https://') || clean.starts_with('http://127.0.0.1') || clean.starts_with('http://localhost') {
-				app.settings.bitwarden_server = clean
-			} else {
-				show_note('Server URL must start with https://')
-			}
+			// Typed a letter at a time, so it is judged when signing in.
+			app.settings.bitwarden_server = v.trim_space().trim_right('/')
+			app.bw_factors, app.bw_pass, app.bw_say = []int{}, '', ''
 		}
 		'bitwarden_email' { app.settings.bitwarden_email = v.trim_space() }
 		'bitwarden_ca_pem' { app.settings.bitwarden_ca_pem = v.trim_space() }
 		'passwords' {
 			app.settings.passwords = v
+			passkey_decline()
+			passkey_keep_key()
 			ext_rewire()
 			// An offer made for the keeper before would save where you no longer keep passwords.
 			if app.offer_do != unsafe { nil } {
@@ -632,6 +634,15 @@ fn on_setting_switch(s voidptr, state int, _ voidptr) int {
 
 fn on_setting_text(e voidptr, _ voidptr) {
 	set_setting(get_str(e, c'key'), entry_text(e))
+	if get_str(e, c'key') == 'bitwarden_server' {
+		// The choice above the box follows what is typed.
+		for o in bw_servers {
+			c := C.search_named(app.set_page, cs('choice bitwarden_server ${o[1]}'))
+			if c != unsafe { nil } {
+				set_class(c, 'on', o[0] == bw_server_choice(app.settings.bitwarden_server))
+			}
+		}
+	}
 	settings_changed()
 	render()
 }
@@ -1105,7 +1116,7 @@ fn build_ai_ui(box voidptr, docked bool) {
 	pack(line, x, false, 0)
 	pack(box, line, false, 0)
 	if !app.settings.ai_enabled {
-		note := wrapped(tr('Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.'), 'setdesc')
+		note := wrapped(tr('Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.'), 'setdesc', 64)
 		pack(box, note, false, 0)
 		open_btn := flat_button('Open AI settings')
 		connect(open_btn, 'clicked', on_ai_open_settings, unsafe { nil })

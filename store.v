@@ -85,6 +85,7 @@ mut:
 	vault_biometric         bool   = true
 	vault_clipboard_seconds u32    = 30
 	vault_require_https     bool   = true
+	passkey_password        bool   = true
 	bitwarden_server        string = 'https://vault.bitwarden.com'
 	bitwarden_email         string
 	bitwarden_ca_pem        string

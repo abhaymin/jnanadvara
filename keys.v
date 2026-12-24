@@ -126,6 +126,8 @@ fn escape() bool {
 		close_find()
 	} else if app.popup != unsafe { nil } {
 		close_popup()
+	} else if visible(app.passkey_card) {
+		passkey_decline()
 	} else if app.peek != unsafe { nil } {
 		close_peek()
 	} else if visible(app.offer) {

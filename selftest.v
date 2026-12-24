@@ -510,6 +510,11 @@ fn test_expect(line string, what string, want string, id u64) {
 			got = if visible(app.offer) { vstr(C.gtk_label_get_text(app.offer_label)) } else { '' }
 			ok = got.contains(want)
 		}
+		'passkey' {
+			// What the passkey card says.
+			got = if app.passkey == unsafe { nil } { '' } else { '${app.passkey.text} ${app.passkey.say}' }
+			ok = got.contains(want)
+		}
 		'saved' {
 			save_now()
 			saved := read_file('session.json')

@@ -229,6 +229,7 @@ fn C.gtk_editable_set_position(e voidptr, at int)
 fn C.gtk_editable_select_region(e voidptr, start int, end int)
 fn C.gtk_editable_get_position(e voidptr) int
 fn C.gtk_flow_box_new() voidptr
+fn C.search_flow_new() voidptr
 fn C.gtk_flow_box_set_selection_mode(f voidptr, mode int)
 fn C.gtk_flow_box_set_max_children_per_line(f voidptr, n u32)
 fn C.gtk_flow_box_set_homogeneous(f voidptr, on int)

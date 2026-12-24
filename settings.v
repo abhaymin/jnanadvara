@@ -120,17 +120,17 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 
 	out << SettingEntry{'tabs', 'Window', 'Tabs', 'Across the top, or down a side as a column', 'where', true}
 	out << SettingEntry{'tabs', 'Window', 'The page', 'As a card leaves a little room around the page, with rounded corners', 'page_card', true}
-	out << SettingEntry{'tabs', 'Window', 'Sidebar', 'Full column with titles, a slim icon rail, or tucked to the edge', 'side_compact', false}
+	out << SettingEntry{'tabs', 'Window', 'Sidebar', 'Full column with titles, or a slim icon rail', 'side_compact', false}
 	out << SettingEntry{'tabs', 'Window', 'Hide the column until the pointer reaches the edge', 'The page takes the whole window', 'side_hides', false}
-	out << SettingEntry{'tabs', 'Tabs', 'Hide the New tab row', 'Open a new tab with the keyboard or the plus instead', 'hide_new_tab_row', false}
-	out << SettingEntry{'tabs', 'Tabs', 'Site tiles on a new tab', 'The sites in the Home folder of your bookmarks', 'tiles', false}
-	out << SettingEntry{'tabs', 'Tabs', "Show how far you've read", 'The tab in front fills as you scroll down its page', 'shows_reading', false}
 	out << SettingEntry{'tabs', 'Window', 'Always show the address bar', 'Shows a compact address and security bar at the top of the sidebar', 'show_address_bar', false}
-	out << SettingEntry{'tabs', 'Window', 'Separate cookies per space', 'Keep Work and Personal sign-ins isolated in each space', 'space_containers', false}
+	out << SettingEntry{'tabs', 'Window', "Show how far you've read", 'The tab in front fills as you scroll down its page', 'shows_reading', false}
+	out << SettingEntry{'tabs', 'New tab', 'Hide the New tab row', 'Open a new tab with the keyboard or the plus instead', 'hide_new_tab_row', false}
+	out << SettingEntry{'tabs', 'New tab', 'Site tiles on a new tab', 'The sites in the Home folder of your bookmarks', 'tiles', false}
 
 	out << SettingEntry{'browsing', 'Memory', 'Put tabs to sleep after', 'A sleeping tab frees its memory and wakes when you open it', 'sleep_minutes', false}
 	out << SettingEntry{'browsing', 'Memory', 'Keep selected sites awake', 'Sites you mark under their address never sleep', 'keep_awake', false}
 	out << SettingEntry{'browsing', 'Spaces', "This space's name", fill('Spaces: {names}. Switch with {keys}', {'names': spaces, 'keys': 'Alt+1–9'}), 'space_name', true}
+	out << SettingEntry{'browsing', 'Spaces', 'Separate cookies per space', 'Keep Work and Personal sign-ins isolated in each space', 'space_containers', false}
 
 	paused_on := if s.shield_paused.len == 0 { tr('none') } else { s.shield_paused.join(', ') }
 	out << SettingEntry{'privacy', 'Blocking', 'Block ads and trackers', fill('Paused on: {sites}. Pause it for a site under its address ({keys})', {'sites': paused_on, 'keys': 'Ctrl+L'}), 'shield', false}
@@ -139,6 +139,12 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'passwords', '', 'Who keeps your passwords', 'Choose a password manager to have it save and fill sign-ins instead', 'passwords', true}
 	if s.passwords in ['browser', 'bitwarden'] {
 		out << SettingEntry{'passwords', '', 'When you sign in', 'Save new and changed passwords on their own, with Undo, or ask each time', 'password_saving', true}
+		if core_available() {
+			out << SettingEntry{'passwords', '', 'Generate', 'Makes a new one and copies it', 'generate', false}
+		}
+		if s.passwords == 'browser' {
+			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
+		}
 		out << SettingEntry{'passwords', 'Security', 'Auto-lock vault', 'Locks your passwords automatically after you step away', 'vault_lock_minutes', true}
 		out << SettingEntry{'passwords', 'Security', 'Clipboard auto-clear', 'Clears a copied password from the clipboard after a short time', 'vault_clipboard_seconds', false}
 		out << SettingEntry{'passwords', 'Security', 'HTTPS only', 'Fill passwords on secure https sites only', 'vault_require_https', false}
@@ -146,7 +152,18 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	match s.passwords {
 		'bitwarden' {
 			out << SettingEntry{'passwords', 'Bitwarden', 'Server URL', 'Sign in directly to Bitwarden or your own Vaultwarden server, with no extension', 'bw_server', true}
-			out << SettingEntry{'passwords', 'Bitwarden', 'Account', bw_account_desc(), 'bw_account', false}
+			if core_available() {
+				out << SettingEntry{'passwords', 'Bitwarden', 'Ask for the master password for passkeys', "Off, your yes is enough, even while Bitwarden is locked: its key is then kept in this device's keyring", 'passkey_password', false}
+			}
+			bw := bw_status()
+			if core_available() && !bw.bw_connected {
+				out << SettingEntry{'passwords', 'Bitwarden', 'Sign in', 'Your master password stays on this device. Only a proof of it is sent to sign in.', 'bw_login', true}
+			} else {
+				out << SettingEntry{'passwords', 'Bitwarden', 'Account', bw_account_desc(bw), 'bw_account', false}
+				if bw.bw_connected && !bw.bw_unlocked {
+					out << SettingEntry{'passwords', 'Bitwarden', 'Unlock Bitwarden', 'Locked. Enter your master password to unlock', 'bw_unlock', true}
+				}
+			}
 		}
 		'extension' {
 			out << SettingEntry{'passwords', '', "Add your manager's extension", fill("Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", {}), 'pw_store', false}
@@ -164,9 +181,7 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 			}
 			out << SettingEntry{'passwords', '', 'Check the connection', 'Asks the app whether it is set up and unlocked', 'pw_check', false}
 		}
-		else {
-			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
-		}
+		else {}
 	}
 	out << SettingEntry{'sync', 'Encrypted sync', 'Sync method', 'Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing', 'sync_mode', true}
 	match s.sync_mode {
@@ -224,7 +239,6 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		out << SettingEntry{'ai', 'AI Assistant', 'Model', 'Model name for the selected provider', 'ai_model', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'API key', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_api_key', true}
 	}
-	out << SettingEntry{'ai', 'Agent / MCP', 'Enable MCP server', 'Lets Claude Code, Cursor, or Antigravity work in background tabs via antarjala --mcp', 'mcp_enabled', false}
 
 	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', fill('Choose an extension there, then Add to {app} at the top of its page', {}), 'open_store', false}
 	out << SettingEntry{'extensions', 'Get extensions', 'Add by link', "Paste an extension's store link or its 32-letter id", 'ext_add', true}
@@ -261,7 +275,7 @@ fn settings_shown(all []SettingEntry, section string, find string) (string, []Se
 	mut hits := []SettingEntry{}
 	for e in all {
 		// In the language in use, or in English, which help and forums name settings by.
-		if [e.title, e.desc, tr(e.title), tr(e.desc)].any(it.to_lower().contains(words)) {
+		if [e.title, e.desc, e.group, tr(e.title), tr(e.desc), tr(e.group)].any(it.to_lower().contains(words)) {
 			hits << SettingEntry{
 				...e
 				group: section_name(e.section)
@@ -431,20 +445,22 @@ fn settings_fill() {
 	}
 }
 
-fn wrapped(text string, css string) voidptr {
+fn wrapped(text string, css string, chars int) voidptr {
 	l := label(text)
 	add_class(l, css)
 	C.gtk_label_set_line_wrap(l, 1)
 	C.gtk_label_set_line_wrap_mode(l, C.PANGO_WRAP_WORD_CHAR)
-	C.gtk_label_set_max_width_chars(l, 64)
+	C.gtk_label_set_max_width_chars(l, chars)
 	return l
 }
 
 fn setting_row(e SettingEntry) voidptr {
 	words := vbox(2)
-	pack(words, wrapped(if e.key.starts_with('ext:') { e.title } else { tr(e.title) }, 'settitle'), false, 0)
+	// Beside a control the words ask for less, so the row wraps them and never widens the column.
+	chars := if e.below { 64 } else { 30 }
+	pack(words, wrapped(if e.key.starts_with('ext:') { e.title } else { tr(e.title) }, 'settitle', chars), false, 0)
 	if e.desc != '' {
-		pack(words, wrapped(tr(e.desc), 'setdesc'), false, 0)
+		pack(words, wrapped(tr(e.desc), 'setdesc', chars), false, 0)
 	}
 	row := if e.below { vbox(10) } else { hbox(12) }
 	add_class(row, 'setrow')
@@ -479,7 +495,7 @@ fn part_id(key string) string {
 		'space_containers' { 'set-containers' }
 		'sync_include_vault' { 'set-sync-vault' }
 		'ai_enabled' { 'set-ai' }
-		'mcp_enabled' { 'set-mcp' }
+		'passkey_password' { 'set-passkey-password' }
 		'keep_awake' { 'set-awake' }
 		'peek', 'glass', 'dusk', 'tiles', 'shield', 'easy_read', 'calm', 'vault_require_https' { 'set-${key}' }
 		'where' { 'layout' }
@@ -505,12 +521,12 @@ fn setting_on(key string) bool {
 		'sync_ftp_tls' { s.sync_ftp_tls }
 		'sync_include_vault' { s.sync_include_vault }
 		'ai_enabled' { s.ai_enabled }
-		'mcp_enabled' { s.mcp_enabled }
 		'keep_awake' { s.keep_awake }
 		'shield' { s.shield }
 		'easy_read' { s.easy_read }
 		'calm' { s.calm }
 		'vault_require_https' { s.vault_require_https }
+		'passkey_password' { s.passkey_password }
 		else { false }
 	}
 }
@@ -604,23 +620,68 @@ fn setting_control(key string) voidptr {
 		}
 		'bw_server' {
 			b := vbox(6)
-			pack(b, picks('bitwarden_server', [['https://vault.bitwarden.com', 'Bitwarden US'], ['https://vault.bitwarden.eu', 'Bitwarden EU']], s.bitwarden_server), false, 0)
-			pack(b, setting_entry('bitwarden_server', s.bitwarden_server, 'https://vault.bitwarden.com'), false, 0)
+			pack(b, picks('bitwarden_server', bw_servers, bw_server_choice(s.bitwarden_server)), false, 0)
+			e := setting_entry('bitwarden_server', s.bitwarden_server, 'https://vault.example.org')
+			part_name(e, 'bw-server')
+			pack(b, e, false, 0)
+			pack(b, setting_entry('bitwarden_ca_pem', s.bitwarden_ca_pem, '/path/to/ca.pem (optional)'), false, 0)
 			b
 		}
 		'bw_account' {
 			row := hbox(6)
-			if core_available() {
-				if bw_connected() {
-					pack(row, act_button('Show', on_show_passwords), false, 0)
-					pack(row, act_button('Sync', on_bw_sync), false, 0)
-					pack(row, act_button('Lock', on_bw_lock), false, 0)
-					pack(row, act_button('Sign out', on_bw_logout), false, 0)
-				} else {
-					pack(row, setting_entry('bitwarden_email', s.bitwarden_email, 'you@example.com'), true, 0)
-				}
+			bw := bw_status()
+			if bw.bw_unlocked {
+				pack(row, act_button('Show', on_show_passwords), false, 0)
+				pack(row, act_button('Sync', on_bw_sync), false, 0)
+				locks := act_button('Lock', on_bw_lock)
+				part_name(locks, 'bw-lock')
+				pack(row, locks, false, 0)
+			}
+			if bw.bw_connected {
+				pack(row, act_button('Sign out', on_bw_logout), false, 0)
 			}
 			row
+		}
+		'generate' {
+			row := hbox(6)
+			pack(row, act_button('Password', on_generate_password), false, 0)
+			words := act_button('Passphrase', on_generate_passphrase)
+			part_name(words, 'gen-words')
+			pack(row, words, false, 0)
+			row
+		}
+		'bw_login' {
+			b := vbox(6)
+			email := setting_entry('bitwarden_email', s.bitwarden_email, 'you@example.com')
+			part_name(email, 'bw-email')
+			pack(b, email, false, 0)
+			// Once the server asks for a code, that is all that is left to type.
+			if app.bw_factors.len == 0 {
+				pack(b, secret_entry('bw-password', 'Master password', on_bw_login), false, 0)
+			} else {
+				code := C.gtk_entry_new()
+				C.gtk_entry_set_placeholder_text(code, cs(tr('Two-factor code')))
+				part_name(code, 'bw-code')
+				connect(code, 'activate', on_bw_login, unsafe { nil })
+				pack(b, code, false, 0)
+			}
+			enter := act_button('Sign in', on_bw_login)
+			C.gtk_widget_set_halign(enter, C.GTK_ALIGN_START)
+			part_name(enter, 'bw-login')
+			bw_say_line(b)
+			pack(b, enter, false, 0)
+			b
+		}
+		'bw_unlock' {
+			b := vbox(6)
+			line := hbox(6)
+			pack(line, secret_entry('bw-password', 'Master password', on_bw_unlock), true, 0)
+			enter := act_button('Unlock', on_bw_unlock)
+			part_name(enter, 'bw-unlock')
+			pack(line, enter, false, 0)
+			pack(b, line, false, 0)
+			bw_say_line(b)
+			b
 		}
 		'password_app' {
 			own := if keeper_apps.any(it[0] == s.password_app) { s.password_app } else { 'own' }
@@ -842,15 +903,30 @@ fn setting_entry(key string, text string, hint string) voidptr {
 	return e
 }
 
+fn bw_say_line(b voidptr) {
+	if app.bw_say == '' {
+		return
+	}
+	l := label(app.bw_say)
+	C.gtk_label_set_line_wrap(l, 1)
+	part_name(l, 'bw-say')
+	pack(b, l, false, 0)
+}
+
+// A box for a secret: shown as dots, and never kept in the settings.
+fn secret_entry(part string, hint string, enter voidptr) voidptr {
+	e := C.gtk_entry_new()
+	C.gtk_entry_set_visibility(e, 0)
+	C.gtk_entry_set_placeholder_text(e, cs(tr(hint)))
+	part_name(e, part)
+	connect(e, 'activate', enter, unsafe { nil })
+	return e
+}
+
 // Chips (and the background's samples) that wrap at the row's width.
 fn flow() voidptr {
-	f := C.gtk_flow_box_new()
+	f := C.search_flow_new()
 	add_class(f, 'flow')
-	C.gtk_flow_box_set_selection_mode(f, C.GTK_SELECTION_NONE)
-	C.gtk_flow_box_set_homogeneous(f, 0)
-	C.gtk_flow_box_set_max_children_per_line(f, 30)
-	C.gtk_flow_box_set_column_spacing(f, 4)
-	C.gtk_flow_box_set_row_spacing(f, 4)
 	return f
 }
 
