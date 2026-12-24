@@ -485,15 +485,15 @@ fn mcp_arg_tab_id(args map[string]json2.Any) u64 {
 	return active_id()
 }
 
-fn mcp_check_tab(id u64, write bool, force bool) (&Tab, string) {
-	t := tab(id) or { return unsafe { nil }, 'Tab not found: ${id}' }
+fn mcp_check_tab(id u64, write bool, force bool) (u32, string) {
+	t := tab(id) or { return u32(0), 'Tab not found: ${id}' }
 	if !mcp_tab_visible(t.private, t.url) {
-		return unsafe { nil }, 'Refused: private or internal tab is hidden from agents'
+		return u32(0), 'Refused: private or internal tab is hidden from agents'
 	}
 	if write && t.human_took_over && !force {
-		return unsafe { nil }, 'Refused: user took over this tab (pass force=true to override)'
+		return u32(0), 'Refused: user took over this tab (pass force=true to override)'
 	}
-	return t, ''
+	return t.loads, ''
 }
 
 // ---- tool dispatch (runs on GTK main thread) ----
@@ -617,12 +617,11 @@ fn mcp_dispatch_tool(tool string, args map[string]json2.Any, done fn (bool, stri
 			settle := mcp_arg_bool(args, 'settle', true)
 			force := mcp_arg_bool(args, 'force', false)
 			timeout_ms := mcp_arg_int(args, 'timeout_ms', 8000)
-			t_check, err := mcp_check_tab(id, true, force)
+			initial_loads, err := mcp_check_tab(id, true, force)
 			if err != '' {
 				done(false, err)
 				return
 			}
-			initial_loads := t_check.loads
 			mut t := tab(id) or {
 				done(false, 'Tab not found')
 				return
@@ -787,7 +786,7 @@ fn mcp_dispatch_tool(tool string, args map[string]json2.Any, done fn (bool, stri
 		}
 		'browser_wait' {
 			id := mcp_arg_tab_id(args)
-			t_check, err := mcp_check_tab(id, false, true)
+			initial_loads, err := mcp_check_tab(id, false, true)
 			if err != '' {
 				done(false, err)
 				return
@@ -795,7 +794,7 @@ fn mcp_dispatch_tool(tool string, args map[string]json2.Any, done fn (bool, stri
 			text := mcp_arg_str(args, 'text', '')
 			selector := mcp_arg_str(args, 'selector', '')
 			timeout_ms := mcp_arg_int(args, 'timeout_ms', 8000)
-			mcp_wait_for(id, t_check.loads, text, selector, timeout_ms, fn [id, done] (res string) {
+			mcp_wait_for(id, initial_loads, text, selector, timeout_ms, fn [id, done] (res string) {
 				t2 := tab(id) or { &Tab{} }
 				done(res == 'ok', json2.encode({
 					'matched': json2.Any(res == 'ok')
