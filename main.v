@@ -14,6 +14,10 @@ import os
 __global app = &App{}
 
 fn main() {
+	if '--mcp' in os.args[1..] {
+		mcp_run_stdio()
+		return
+	}
 	// Glass needs X11: KWin's blur is asked for with a window property.
 	C.gdk_set_allowed_backends(c'x11')
 	urls := os.args[1..].filter(!it.starts_with('-'))
@@ -27,6 +31,7 @@ fn main() {
 	set_icons()
 	build()
 	ipc_start_server()
+	mcp_start_server()
 	selftest_start()
 	// An address or words given on the command line open in a tab of their own.
 	given := os.args[1..].join(' ')

@@ -235,9 +235,14 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'ai', 'AI Assistant', 'Enable AI assistant', 'Summarize pages, ask questions, or tidy tabs. Off until switched on', 'ai_enabled', false}
 	if s.ai_enabled {
 		out << SettingEntry{'ai', 'AI Assistant', 'Provider', 'Run locally with Ollama or bring your own API key', 'ai_provider', true}
-		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_endpoint', true}
+		out << SettingEntry{'ai', 'AI Assistant', 'Endpoint', 'Local Ollama URL or OpenAI-compatible base URL', 'ai_endpoint', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'Model', 'Model name for the selected provider', 'ai_model', true}
 		out << SettingEntry{'ai', 'AI Assistant', 'API key', "Your API key is kept on this device where only you can read it. It's never synced.", 'ai_api_key', true}
+	}
+	out << SettingEntry{'ai', 'Agent & MCP', 'Enable MCP browser control', 'Let local AI coding agents read and control tabs over a private socket', 'mcp_enabled', false}
+	if s.mcp_enabled {
+		out << SettingEntry{'ai', 'Agent & MCP', 'Allow page interactions', 'Let MCP agents click, type, select, and scroll inside non-private pages', 'mcp_allow_interact', false}
+		out << SettingEntry{'ai', 'Agent & MCP', 'MCP server config', 'Copy the JSON snippet for Claude, Cursor, Codex, or Gemini CLI', 'mcp_config', false}
 	}
 
 	out << SettingEntry{'extensions', 'Get extensions', 'Chrome Web Store', fill('Choose an extension there, then Add to {app} at the top of its page', {}), 'open_store', false}
@@ -495,6 +500,8 @@ fn part_id(key string) string {
 		'space_containers' { 'set-containers' }
 		'sync_include_vault' { 'set-sync-vault' }
 		'ai_enabled' { 'set-ai' }
+		'mcp_enabled' { 'set-mcp' }
+		'mcp_allow_interact' { 'set-mcp-interact' }
 		'passkey_password' { 'set-passkey-password' }
 		'keep_awake' { 'set-awake' }
 		'peek', 'glass', 'dusk', 'tiles', 'shield', 'easy_read', 'calm', 'vault_require_https' { 'set-${key}' }
@@ -521,6 +528,8 @@ fn setting_on(key string) bool {
 		'sync_ftp_tls' { s.sync_ftp_tls }
 		'sync_include_vault' { s.sync_include_vault }
 		'ai_enabled' { s.ai_enabled }
+		'mcp_enabled' { s.mcp_enabled }
+		'mcp_allow_interact' { s.mcp_allow_interact }
 		'keep_awake' { s.keep_awake }
 		'shield' { s.shield }
 		'easy_read' { s.easy_read }
@@ -759,10 +768,27 @@ fn setting_control(key string) voidptr {
 			picks(key, [['ollama', 'Ollama (Local)'], ['gemini', 'Gemini'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['openrouter', 'OpenRouter']], s.ai_provider)
 		}
 		'ai_endpoint' {
-			setting_entry(key, s.ai_endpoint, 'http://127.0.0.1:11434')
+			hint := match s.ai_provider {
+				'openai' { 'https://api.openai.com/v1' }
+				'gemini' { 'https://generativelanguage.googleapis.com/v1beta' }
+				'anthropic' { 'https://api.anthropic.com/v1' }
+				'openrouter' { 'https://openrouter.ai/api/v1' }
+				else { 'http://127.0.0.1:11434' }
+			}
+			setting_entry(key, s.ai_endpoint, hint)
 		}
 		'ai_model' {
-			setting_entry(key, s.ai_model, 'llama3.2')
+			hint := match s.ai_provider {
+				'openai' { 'gpt-4o-mini' }
+				'gemini' { 'gemini-2.5-flash' }
+				'anthropic' { 'claude-sonnet-4-20250514' }
+				'openrouter' { 'openai/gpt-4o-mini' }
+				else { 'llama3.2' }
+			}
+			setting_entry(key, s.ai_model, hint)
+		}
+		'mcp_config' {
+			act_button('Copy config', on_mcp_copy_config)
 		}
 		'ai_api_key' {
 			line := hbox(6)

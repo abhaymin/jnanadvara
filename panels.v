@@ -143,7 +143,7 @@ fn open_panel(which string) {
 			sync_split_blank_prompts()
 			clear(app.ai_dock)
 			build_ai_ui(app.ai_dock, true)
-			C.gtk_widget_show_all(app.ai_dock)
+			reveal(app.ai_dock)
 		} else {
 			C.gtk_widget_hide(app.ai_dock)
 			if blank_in_front() {
@@ -520,6 +520,7 @@ fn settings_changed() {
 	tune_all()
 	paint_wall()
 	paint_tiles()
+	mcp_sync_server()
 	save_soon()
 }
 
@@ -565,6 +566,8 @@ fn set_setting(key string, v string) {
 		'sync_interval_minutes' { app.settings.sync_interval_minutes = if v.is_int() { v.u32() } else { 15 } }
 		'sync_include_vault' { app.settings.sync_include_vault = on }
 		'ai_enabled' { app.settings.ai_enabled = on }
+		'mcp_enabled' { app.settings.mcp_enabled = on }
+		'mcp_allow_interact' { app.settings.mcp_allow_interact = on }
 		'ai_provider' { app.settings.ai_provider = v }
 		'ai_endpoint' { app.settings.ai_endpoint = v.trim_space().trim_right('/') }
 		'ai_model' { app.settings.ai_model = v.trim_space() }
@@ -1062,16 +1065,37 @@ fn on_ai_open_settings(_ voidptr, _ voidptr) {
 	open_settings_at('ai')
 }
 
-fn on_ai_copy(_ voidptr, _ voidptr) {
-	if app.ai_out == unsafe { nil } {
-		return
+fn ai_active_site() string {
+	t := tab(active_id()) or { return tr('New tab') }
+	s := host(t.url).trim_string_left('www.')
+	return if s != '' { s } else { tr('New tab') }
+}
+
+fn ai_update_site_label() {
+	if app.ai_site_lbl != unsafe { nil } {
+		C.gtk_label_set_text(app.ai_site_lbl, cs(ai_active_site()))
 	}
-	txt := vstr(C.gtk_label_get_text(app.ai_out))
-	if txt == '' {
-		return
+}
+
+fn on_ai_scope_toggle(_ voidptr, _ voidptr) {
+	app.ai_scope = if app.ai_scope == 'all' { 'tab' } else { 'all' }
+	ai_rebuild()
+}
+
+fn on_ai_clear(_ voidptr, _ voidptr) {
+	app.ai_chat = []ChatTurn{}
+	ai_render_thread()
+	if app.ai_clear_btn != unsafe { nil } {
+		C.gtk_widget_set_visible(app.ai_clear_btn, 0)
 	}
-	C.gtk_clipboard_set_text(clipboard(), cs(txt), -1)
-	show_note(tr('Copied'))
+}
+
+fn on_ai_copy_turn(b voidptr, _ voidptr) {
+	idx := int(num(C.g_object_get_data(b, c'turn_idx')))
+	if idx >= 0 && idx < app.ai_chat.len {
+		C.gtk_clipboard_set_text(clipboard(), cs(app.ai_chat[idx].content), -1)
+		show_note(tr('Copied'))
+	}
 }
 
 fn on_ai_dock_toggle(_ voidptr, _ voidptr) {
@@ -1082,7 +1106,7 @@ fn on_ai_dock_toggle(_ voidptr, _ voidptr) {
 		app.ai_dock_open = true
 		clear(app.ai_dock)
 		build_ai_ui(app.ai_dock, true)
-		C.gtk_widget_show_all(app.ai_dock)
+		reveal(app.ai_dock)
 	} else {
 		app.ai_dock_open = false
 		C.gtk_widget_hide(app.ai_dock)
@@ -1098,15 +1122,56 @@ fn on_ai_dock_close(_ voidptr, _ voidptr) {
 	}
 }
 
+fn ai_rebuild() {
+	if app.ai_dock_open {
+		clear(app.ai_dock)
+		build_ai_ui(app.ai_dock, true)
+		reveal(app.ai_dock)
+	} else if visible(app.panel) && app.panel_open == 'ai' {
+		clear(app.panel)
+		build_ai_ui(app.panel, false)
+		C.gtk_widget_show_all(app.panel)
+	}
+}
+
 fn ai_panel() {
 	build_ai_ui(app.panel, false)
 }
 
+fn ai_action_button(label_text string, icon_name string, handler voidptr) voidptr {
+	b := icon_flat_button(label_text, icon_name)
+	add_class(b, 'ai-action')
+	pointer(b)
+	connect(b, 'clicked', handler, unsafe { nil })
+	return b
+}
+
 fn build_ai_ui(box voidptr, docked bool) {
+	app.ai_site_lbl = unsafe { nil }
+	app.ai_thread = unsafe { nil }
+	app.ai_scroll = unsafe { nil }
+	app.ai_send_btn = unsafe { nil }
+	app.ai_clear_btn = unsafe { nil }
+	app.ai_entry = unsafe { nil }
+	app.ai_out = unsafe { nil }
+
+	// Header row
 	line := hbox(6)
+	spark := drawn('sparkles', 15)
+	add_class(spark, 'glyph')
+	pack(line, spark, false, 0)
 	l := label(tr('AI Assistant'))
 	add_class(l, 'head')
 	pack(line, l, true, 0)
+	clear_btn := icon_button('trash', 14, 'peekx')
+	says(clear_btn, 'tooltip-text', 'Clear chat')
+	connect(clear_btn, 'clicked', on_ai_clear, unsafe { nil })
+	C.gtk_widget_set_no_show_all(clear_btn, 1)
+	if app.ai_chat.len > 0 {
+		C.gtk_widget_show(clear_btn)
+	}
+	app.ai_clear_btn = clear_btn
+	pack(line, clear_btn, false, 0)
 	dock_btn := icon_button(if docked { 'panel-right-close' } else { 'sidebar-right' }, 14, 'peekx')
 	says(dock_btn, 'tooltip-text', if docked { 'Float panel' } else { 'Dock to side' })
 	connect(dock_btn, 'clicked', on_ai_dock_toggle, unsafe { nil })
@@ -1115,141 +1180,382 @@ fn build_ai_ui(box voidptr, docked bool) {
 	connect(x, 'clicked', if docked { on_ai_dock_close } else { on_close_panel }, unsafe { nil })
 	pack(line, x, false, 0)
 	pack(box, line, false, 0)
+
 	if !app.settings.ai_enabled {
-		note := wrapped(tr('Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.'), 'setdesc', 64)
-		pack(box, note, false, 0)
-		open_btn := flat_button('Open AI settings')
-		connect(open_btn, 'clicked', on_ai_open_settings, unsafe { nil })
+		note := wrapped(tr('Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.'), 'setdesc', 48)
+		pack(box, note, false, 4)
+		open_btn := act_button('Open AI settings', on_ai_open_settings)
+		C.gtk_widget_set_halign(open_btn, C.GTK_ALIGN_START)
 		pack(box, open_btn, false, 0)
 		C.gtk_widget_show_all(box)
 		return
 	}
-	if docked {
-		t := tab(active_id()) or { &Tab{} }
-		site := host(t.url).trim_string_left('www.')
-		ctx := label(if site != '' { site } else { tr('New tab') })
-		add_class(ctx, 'sub')
-		pack(box, ctx, false, 0)
-	}
+
+	// Live site context & scope bar
+	ctx_bar := hbox(6)
+	add_class(ctx_bar, 'ai-ctx')
+	pack(ctx_bar, drawn('globe', 12), false, 0)
+	site_lbl := label(ai_active_site())
+	add_class(site_lbl, 'sub')
+	C.gtk_label_set_ellipsize(site_lbl, C.PANGO_ELLIPSIZE_END)
+	app.ai_site_lbl = site_lbl
+	pack(ctx_bar, site_lbl, true, 0)
+	scope_btn := flat_button(if app.ai_scope == 'all' { 'All open tabs' } else { 'This tab' })
+	add_class(scope_btn, 'ai-scope')
+	pointer(scope_btn)
+	connect(scope_btn, 'clicked', on_ai_scope_toggle, unsafe { nil })
+	pack(ctx_bar, scope_btn, false, 0)
+	pack(box, ctx_bar, false, 0)
+
+	// Quick actions
 	acts := hbox(6)
-	sum_btn := flat_button('Summarize page')
-	connect(sum_btn, 'clicked', on_ai_summarize, unsafe { nil })
-	pack(acts, sum_btn, false, 0)
-	cmp_btn := flat_button('Compare tabs')
-	connect(cmp_btn, 'clicked', on_ai_compare, unsafe { nil })
-	pack(acts, cmp_btn, false, 0)
-	tidy_btn := flat_button('Tidy tabs')
-	connect(tidy_btn, 'clicked', on_ai_tidy, unsafe { nil })
-	pack(acts, tidy_btn, false, 0)
+	pack(acts, ai_action_button('Summarize', 'sparkles', on_ai_summarize), true, 0)
+	pack(acts, ai_action_button('Compare', 'compare', on_ai_compare), true, 0)
+	pack(acts, ai_action_button('Tidy', 'tidy', on_ai_tidy), true, 0)
 	pack(box, acts, false, 0)
-	row := hbox(6)
+
+	// Scrollable multi-turn thread
+	msg_box := vbox(8)
+	app.ai_thread = msg_box
+	scroll := scrolled(msg_box)
+	app.ai_scroll = scroll
+	pack(box, scroll, true, 0)
+	ai_render_thread()
+
+	// Composer
+	composer := hbox(6)
+	add_class(composer, 'ai-composer')
 	entry := C.gtk_entry_new()
 	app.ai_entry = entry
-	C.gtk_entry_set_placeholder_text(entry, cs(tr('Ask about this page…')))
+	hint := if app.ai_scope == 'all' { 'Ask across open tabs…' } else { 'Ask about this page…' }
+	C.gtk_entry_set_placeholder_text(entry, cs(tr(hint)))
 	connect(entry, 'activate', on_ai_ask, unsafe { nil })
-	pack(row, entry, true, 0)
-	ask_btn := flat_button('Ask')
-	connect(ask_btn, 'clicked', on_ai_ask, unsafe { nil })
-	pack(row, ask_btn, false, 0)
-	pack(box, row, false, 0)
-	out := C.gtk_label_new(c'')
-	app.ai_out = out
-	C.gtk_label_set_line_wrap(out, 1)
-	C.gtk_label_set_xalign(out, 0.0)
-	C.gtk_widget_set_valign(out, C.GTK_ALIGN_START)
-	pack(box, scrolled(out), true, 0)
-	foot := hbox(6)
-	copy_btn := flat_button('Copy')
-	connect(copy_btn, 'clicked', on_ai_copy, unsafe { nil })
-	pack(foot, copy_btn, false, 0)
-	pack(box, foot, false, 0)
-	C.gtk_widget_show_all(box)
-	C.gtk_widget_grab_focus(entry)
-}
+	pack(composer, entry, true, 0)
+	send_btn := C.gtk_button_new()
+	add_class(send_btn, 'ai-send')
+	C.gtk_container_add(send_btn, drawn('send', 14))
+	says(send_btn, 'tooltip-text', 'Send')
+	pointer(send_btn)
+	C.gtk_widget_set_sensitive(send_btn, gb(!app.ai_busy))
+	connect(send_btn, 'clicked', on_ai_ask, unsafe { nil })
+	app.ai_send_btn = send_btn
+	pack(composer, send_btn, false, 0)
+	pack(box, composer, false, 0)
 
-fn ai_set_output(text string) {
-	if app.ai_out != unsafe { nil } {
-		C.gtk_label_set_text(app.ai_out, cs(text))
+	C.gtk_widget_show_all(box)
+	if app.ai_chat.len == 0 && app.ai_clear_btn != unsafe { nil } {
+		C.gtk_widget_hide(app.ai_clear_btn)
+	}
+	if app.ai_entry != unsafe { nil } {
+		C.gtk_widget_grab_focus(app.ai_entry)
 	}
 }
 
-fn ai_extract_answer(raw string) string {
-	obj := json2.decode[json2.Any](raw) or { return raw }.as_map()
+fn ai_render_thread() {
+	if app.ai_thread == unsafe { nil } {
+		return
+	}
+	clear(app.ai_thread)
+	if app.ai_chat.len == 0 && !app.ai_busy {
+		empty := vbox(4)
+		add_class(empty, 'ai-empty')
+		pack(empty, wrapped(tr('Ask about this page, summarize it, or compare your open tabs.'), 'setdesc', 40), false, 0)
+		pack(app.ai_thread, empty, false, 0)
+		C.gtk_widget_show_all(app.ai_thread)
+		return
+	}
+	for i, turn in app.ai_chat {
+		card := vbox(4)
+		add_class(card, 'ai-msg')
+		if turn.role == 'user' {
+			add_class(card, 'ai-user')
+		} else if turn.is_error {
+			add_class(card, 'ai-err')
+		} else {
+			add_class(card, 'ai-assistant')
+		}
+		meta := hbox(6)
+		role_lbl := label(if turn.role == 'user' { tr('You') } else { tr('AI Assistant') })
+		add_class(role_lbl, 'ai-role')
+		pack(meta, role_lbl, false, 0)
+		if turn.site != '' {
+			site_lbl := label(turn.site)
+			add_class(site_lbl, 'ai-site')
+			C.gtk_label_set_ellipsize(site_lbl, C.PANGO_ELLIPSIZE_END)
+			pack(meta, site_lbl, true, 0)
+		} else {
+			spacer := label('')
+			pack(meta, spacer, true, 0)
+		}
+		if turn.role == 'assistant' {
+			cp := icon_button('copy', 12, 'peekx')
+			says(cp, 'tooltip-text', 'Copy')
+			C.g_object_set_data(cp, c'turn_idx', ptr(u64(i)))
+			connect(cp, 'clicked', on_ai_copy_turn, unsafe { nil })
+			pack(meta, cp, false, 0)
+		}
+		pack(card, meta, false, 0)
+		body := C.gtk_label_new(cs(turn.content))
+		add_class(body, 'ai-text')
+		C.gtk_label_set_line_wrap(body, 1)
+		C.gtk_label_set_line_wrap_mode(body, C.PANGO_WRAP_WORD_CHAR)
+		C.gtk_label_set_xalign(body, 0.0)
+		C.gtk_label_set_selectable(body, 1)
+		pack(card, body, false, 0)
+		pack(app.ai_thread, card, false, 0)
+		if i == app.ai_chat.len - 1 && turn.role == 'assistant' {
+			app.ai_out = body
+		}
+	}
+	if app.ai_busy {
+		wait_box := hbox(6)
+		add_class(wait_box, 'ai-thinking')
+		pack(wait_box, label(tr('Thinking…')), false, 0)
+		pack(app.ai_thread, wait_box, false, 0)
+	}
+	C.gtk_widget_show_all(app.ai_thread)
+	if app.ai_clear_btn != unsafe { nil } {
+		C.gtk_widget_set_visible(app.ai_clear_btn, gb(app.ai_chat.len > 0))
+	}
+	if app.ai_send_btn != unsafe { nil } {
+		C.gtk_widget_set_sensitive(app.ai_send_btn, gb(!app.ai_busy))
+	}
+	C.g_idle_add(on_ai_scroll_bottom, unsafe { nil })
+}
+
+fn on_ai_scroll_bottom(_ voidptr) int {
+	if app.ai_scroll != unsafe { nil } {
+		adj := C.gtk_scrolled_window_get_vadjustment(app.ai_scroll)
+		if adj != unsafe { nil } {
+			upper := C.gtk_adjustment_get_upper(adj)
+			C.gtk_adjustment_set_value(adj, upper)
+		}
+	}
+	return 0
+}
+
+fn ai_push_turn(role string, content string, site string, is_error bool) {
+	app.ai_chat << ChatTurn{
+		role:     role
+		content:  content
+		site:     site
+		is_error: is_error
+	}
+	if app.ai_chat.len > 40 {
+		app.ai_chat = app.ai_chat[app.ai_chat.len - 40..]
+	}
+	ai_render_thread()
+}
+
+fn ai_extract_answer(raw string) (string, bool) {
+	obj := json2.decode[json2.Any](raw) or { return raw, true }.as_map()
 	ans := (obj['answer'] or { json2.Any('') }).str()
 	if ans != '' {
-		return ans
+		return ans, false
 	}
 	err := (obj['error'] or { json2.Any('') }).str()
-	return if err != '' { err } else { raw }
+	if err != '' {
+		return err, true
+	}
+	return raw, false
+}
+
+fn ai_run_core_async(req string, site string, on_done fn (string)) {
+	if !core_load() {
+		ai_push_turn('assistant', tr('Install libantarjala_core.so for AI assistant'), site, true)
+		return
+	}
+	core_open()
+	app.ai_busy = true
+	ai_render_thread()
+	reply := chan string{cap: 1}
+	spawn fn (req string, reply chan string) {
+		ans := app.core.call(cs(req))
+		mut out := '{"error":"null response"}'
+		if ans != unsafe { nil } {
+			out = vstr(ans).clone()
+			app.core.free(ans)
+		}
+		reply <- out
+	}(req, reply)
+	C.g_timeout_add(60, fn [reply, on_done] (_ voidptr) int {
+		select {
+			raw := <-reply {
+				app.ai_busy = false
+				on_done(raw)
+				return 0
+			}
+			else {
+				return 1
+			}
+		}
+		return 1
+	}, unsafe { nil })
+}
+
+fn ai_collect_page(id u64, cb fn (string, string, string)) {
+	t := tab(id) or {
+		cb('', '', '')
+		return
+	}
+	v := view_of(id)
+	if v == unsafe { nil } || t.url == '' || t.url.starts_with('search://') {
+		cb(t.title, t.url, '${t.title}\n${t.url}')
+		return
+	}
+	eval_agent_js(v, 'window.__searchAgentText()', fn [t, cb] (raw string) {
+		if raw != '' {
+			if obj := json2.decode[json2.Any](raw) {
+				m := obj.as_map()
+				txt := (m['text'] or { json2.Any('') }).str()
+				title := (m['title'] or { json2.Any(t.title) }).str()
+				url := (m['url'] or { json2.Any(t.url) }).str()
+				if txt != '' {
+					cb(title, url, txt)
+					return
+				}
+			}
+		}
+		cb(t.title, t.url, '${t.title}\n${t.url}')
+	})
+}
+
+fn ai_collect_tabs(ids []u64, idx int, mut acc []map[string]json2.Any, cb fn ([]map[string]json2.Any)) {
+	if idx >= ids.len {
+		cb(acc)
+		return
+	}
+	id := ids[idx]
+	ai_collect_page(id, fn [ids, idx, mut acc, cb] (title string, url string, text string) {
+		if url != '' {
+			acc << {
+				'title': json2.Any(title)
+				'url':   json2.Any(url)
+				'text':  json2.Any(text)
+			}
+		}
+		ai_collect_tabs(ids, idx + 1, mut acc, cb)
+	})
+}
+
+fn ai_history_prefix() string {
+	start := if app.ai_chat.len > 6 { app.ai_chat.len - 6 } else { 0 }
+	mut lines := []string{}
+	for turn in app.ai_chat[start..] {
+		if turn.is_error {
+			continue
+		}
+		who := if turn.role == 'user' { 'User' } else { 'Assistant' }
+		snippet := if turn.content.len > 500 { turn.content[..500] + '…' } else { turn.content }
+		lines << '${who}: ${snippet}'
+	}
+	return if lines.len > 0 { 'Previous conversation:\n' + lines.join('\n') + '\n\n' } else { '' }
 }
 
 fn on_ai_summarize(_ voidptr, _ voidptr) {
-	if !core_load() {
-		ai_set_output('Install libantarjala_core.so for AI assistant')
+	if app.ai_busy {
 		return
 	}
-	t := tab(active_id()) or { return }
+	id := active_id()
+	t := tab(id) or { return }
 	if t.url == '' || t.url.starts_with('search://') {
-		ai_set_output(tr('This page has no text to read yet. Wait for it to load, then try again.'))
+		ai_push_turn('assistant', tr('This page has no text to read yet. Wait for it to load, then try again.'), ai_active_site(), true)
 		return
 	}
-	req := json2.encode({
-		'op':    'ai_summarize'
-		'title': t.title
-		'url':   t.url
-		'text':  '${t.title}\n${t.url}'
+	site := ai_active_site()
+	ai_push_turn('user', tr('Summarize this page'), site, false)
+	ai_collect_page(id, fn [site] (title string, url string, text string) {
+		req := json2.encode({
+			'op':    'ai_summarize'
+			'title': title
+			'url':   url
+			'text':  text
+		})
+		ai_run_core_async(req, site, fn [site] (raw string) {
+			ans, is_err := ai_extract_answer(raw)
+			ai_push_turn('assistant', ans, site, is_err)
+		})
 	})
-	ai_set_output(ai_extract_answer(core_call(req)))
 }
 
 fn on_ai_compare(_ voidptr, _ voidptr) {
-	if !core_load() {
-		ai_set_output('Install libantarjala_core.so for AI assistant')
+	if app.ai_busy {
 		return
 	}
-	mut pages := []map[string]json2.Any{}
+	mut ids := []u64{}
 	for t in cur().tabs {
 		if !t.private && (t.url.starts_with('http://') || t.url.starts_with('https://')) {
-			pages << {
-				'title': json2.Any(t.title)
-				'url':   json2.Any(t.url)
-				'text':  json2.Any('${t.title}\n${t.url}')
-			}
-			if pages.len >= 6 {
+			ids << t.id
+			if ids.len >= 6 {
 				break
 			}
 		}
 	}
-	if pages.len < 2 {
-		ai_set_output(tr('Open at least two web tabs to compare'))
+	if ids.len < 2 {
+		ai_push_turn('assistant', tr('Open at least two web tabs to compare'), '', true)
 		return
 	}
-	req := '{"op":"ai_compare","pages":${json2.encode(pages)}}'
-	ai_set_output(ai_extract_answer(core_call(req)))
+	ai_push_turn('user', tr('Compare open tabs'), '', false)
+	mut acc := []map[string]json2.Any{}
+	ai_collect_tabs(ids, 0, mut acc, fn (pages []map[string]json2.Any) {
+		req := '{"op":"ai_compare","pages":${json2.encode(pages)}}'
+		ai_run_core_async(req, tr('All open tabs'), fn (raw string) {
+			ans, is_err := ai_extract_answer(raw)
+			ai_push_turn('assistant', ans, tr('All open tabs'), is_err)
+		})
+	})
 }
 
 fn on_ai_ask(_ voidptr, _ voidptr) {
-	if !core_load() {
-		ai_set_output('Install libantarjala_core.so for AI assistant')
+	if app.ai_busy {
 		return
 	}
 	q := if app.ai_entry == unsafe { nil } { '' } else { entry_text(app.ai_entry).trim_space() }
 	if q == '' {
 		return
 	}
-	t := tab(active_id()) or { &Tab{} }
-	pages := if t.url != '' && !t.url.starts_with('search://') {
-		json2.encode([{'title': t.title, 'url': t.url, 'text': '${t.title}\n${t.url}'}])
-	} else {
-		'[]'
+	C.gtk_entry_set_text(app.ai_entry, c'')
+	site := if app.ai_scope == 'all' { tr('All open tabs') } else { ai_active_site() }
+	hist := ai_history_prefix()
+	ai_push_turn('user', q, site, false)
+	full_q := if hist != '' { '${hist}Current question: ${q}' } else { q }
+	if app.ai_scope == 'all' {
+		mut ids := []u64{}
+		for t in cur().tabs {
+			if !t.private && (t.url.starts_with('http://') || t.url.starts_with('https://')) {
+				ids << t.id
+				if ids.len >= 6 {
+					break
+				}
+			}
+		}
+		mut acc := []map[string]json2.Any{}
+		ai_collect_tabs(ids, 0, mut acc, fn [full_q, site] (pages []map[string]json2.Any) {
+			req := '{"op":"ai_ask","question":${json2.encode(full_q)},"pages":${json2.encode(pages)}}'
+			ai_run_core_async(req, site, fn [site] (raw string) {
+				ans, is_err := ai_extract_answer(raw)
+				ai_push_turn('assistant', ans, site, is_err)
+			})
+		})
+		return
 	}
-	req := '{"op":"ai_ask","question":${json2.encode(q)},"pages":${pages}}'
-	ai_set_output(ai_extract_answer(core_call(req)))
+	id := active_id()
+	ai_collect_page(id, fn [full_q, site] (title string, url string, text string) {
+		pages := if url != '' && !url.starts_with('search://') {
+			json2.encode([{'title': title, 'url': url, 'text': text}])
+		} else {
+			'[]'
+		}
+		req := '{"op":"ai_ask","question":${json2.encode(full_q)},"pages":${pages}}'
+		ai_run_core_async(req, site, fn [site] (raw string) {
+			ans, is_err := ai_extract_answer(raw)
+			ai_push_turn('assistant', ans, site, is_err)
+		})
+	})
 }
 
 fn on_ai_tidy(_ voidptr, _ voidptr) {
-	if !core_load() {
-		ai_set_output('Install libantarjala_core.so for AI assistant')
+	if app.ai_busy {
 		return
 	}
 	mut items := []map[string]json2.Any{}
@@ -1263,37 +1569,39 @@ fn on_ai_tidy(_ voidptr, _ voidptr) {
 		}
 	}
 	if items.len == 0 {
-		ai_set_output(tr('No open web tabs to tidy'))
+		ai_push_turn('assistant', tr('No open web tabs to tidy'), '', true)
 		return
 	}
+	ai_push_turn('user', tr('Tidy tabs'), tr('All open tabs'), false)
 	req := '{"op":"ai_tidy_tabs","tabs":${json2.encode(items)}}'
-	res := core_call(req)
-	obj := json2.decode[json2.Any](res) or {
-		ai_set_output(res)
-		return
-	}.as_map()
-	err := (obj['error'] or { json2.Any('') }).str()
-	if err != '' {
-		ai_set_output(err)
-		return
-	}
-	sugs := (obj['suggestions'] or { json2.Any([]json2.Any{}) }).as_array()
-	if sugs.len == 0 {
-		ai_set_output(tr("The AI's suggested groups couldn't be read. Try again."))
-		return
-	}
-	mut lines := []string{}
-	for s in sugs {
-		m := s.as_map()
-		grp := (m['group'] or { json2.Any('') }).str()
-		clean := (m['clean_title'] or { json2.Any('') }).str()
-		if grp != '' && clean != '' {
-			lines << '${grp}: ${clean}'
-		} else if grp != '' {
-			lines << grp
+	ai_run_core_async(req, tr('All open tabs'), fn (res string) {
+		obj := json2.decode[json2.Any](res) or {
+			ai_push_turn('assistant', res, tr('All open tabs'), true)
+			return
+		}.as_map()
+		err := (obj['error'] or { json2.Any('') }).str()
+		if err != '' {
+			ai_push_turn('assistant', err, tr('All open tabs'), true)
+			return
 		}
-	}
-	ai_set_output(if lines.len > 0 { lines.join('\n') } else { tr("The AI's suggested groups couldn't be read. Try again.") })
+		sugs := (obj['suggestions'] or { json2.Any([]json2.Any{}) }).as_array()
+		mut lines := []string{}
+		for s in sugs {
+			m := s.as_map()
+			grp := (m['group'] or { json2.Any('') }).str()
+			clean := (m['clean_title'] or { json2.Any('') }).str()
+			if grp != '' && clean != '' {
+				lines << '${grp}: ${clean}'
+			} else if grp != '' {
+				lines << grp
+			}
+		}
+		if lines.len == 0 {
+			ai_push_turn('assistant', tr("The AI's suggested groups couldn't be read. Try again."), tr('All open tabs'), true)
+			return
+		}
+		ai_push_turn('assistant', lines.join('\n'), tr('All open tabs'), false)
+	})
 }
 
 fn can_report(path string) bool {

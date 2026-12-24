@@ -195,11 +195,11 @@ fn take_box(part string, empty bool) string {
 	if e == unsafe { nil } {
 		return ''
 	}
-	said := entry_text(e).clone()
+	typed := entry_text(e).clone()
 	if empty {
 		C.gtk_entry_set_text(e, c'')
 	}
-	return said
+	return typed
 }
 
 fn on_bw_login(_ voidptr, _ voidptr) {
@@ -807,7 +807,8 @@ fn fill_passwords(text string) {
 			copy_button := icon_flat_button('Copy Password', 'copy')
 			set_str(copy_button, c'id', jstr(jat(item, 'id')))
 			connect(copy_button, 'clicked', on_copy_password, unsafe { nil })
-			list_line('${jstr(jat(item, 'name'))} · ${jstr(jat(item, 'user'))}', jstr(jat(item, 'host')), [copy_button])
+			badge := if jbool(jat(item, 'has_passkey')) or { false } { ' · ' + tr('Passkey') } else { '' }
+			list_line('${jstr(jat(item, 'name'))} · ${jstr(jat(item, 'user'))}', jstr(jat(item, 'host')) + badge, [copy_button])
 		}
 		return
 	}

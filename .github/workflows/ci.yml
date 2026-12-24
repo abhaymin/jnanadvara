@@ -20,6 +20,8 @@ jobs:
           make -C /tmp/v
           sudo /tmp/v/v symlink
       - name: Run tests
-        run: PATH=/usr/bin:$PATH v test .
-      - name: Build production binary
-        run: PATH=/usr/bin:$PATH v -prod .
+        run: |
+          PATH=/usr/bin:$PATH v -cc gcc test *_test.v
+          PATH=/usr/bin:$PATH v -check -shared syncnative/native.v
+      - name: Build binary
+        run: PATH=/usr/bin:$PATH v -cc gcc -o jnanadvara .

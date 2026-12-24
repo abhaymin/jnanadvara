@@ -368,8 +368,16 @@ fn C.webkit_web_inspector_close(i voidptr)
 fn C.webkit_web_inspector_get_web_view(i voidptr) voidptr
 fn C.gtk_widget_translate_coordinates(a voidptr, b voidptr, x int, y int, to_x &int, to_y &int) int
 fn C.g_object_bind_property(a voidptr, p &char, b voidptr, q &char, flags int) voidptr
+fn C.gtk_widget_set_sensitive(w voidptr, s int)
+fn C.gtk_label_set_selectable(l voidptr, s int)
+fn C.gtk_scrolled_window_get_vadjustment(sw voidptr) voidptr
+fn C.gtk_adjustment_get_upper(adj voidptr) f64
+fn C.gtk_adjustment_set_value(adj voidptr, val f64)
 fn C.webkit_web_view_evaluate_javascript(v voidptr, script &char, len int, world voidptr, source voidptr, cancel voidptr, callback voidptr, data voidptr)
 fn C.webkit_web_view_evaluate_javascript_finish(v voidptr, res voidptr, err voidptr) voidptr
+fn C.webkit_web_view_get_snapshot(v voidptr, region int, options int, cancel voidptr, callback voidptr, data voidptr)
+fn C.webkit_web_view_get_snapshot_finish(v voidptr, res voidptr, err voidptr) voidptr
+fn C.cairo_surface_write_to_png(s voidptr, filename &char) int
 fn C.webkit_response_policy_decision_is_mime_type_supported(d voidptr) int
 fn C.webkit_policy_decision_download(d voidptr)
 fn C.webkit_policy_decision_ignore(d voidptr)

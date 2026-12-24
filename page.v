@@ -12,6 +12,7 @@ const forms_js = $embed_file('shared/forms.js').to_string()
 const forms_world = 'search-forms'
 const page_js = $embed_file('shared/page.js').to_string()
 const ease_js = $embed_file('shared/ease.js').to_string()
+const agent_js = $embed_file('shared/agent.js').to_string()
 // How far down the page you are, nought to one, in hundredths, at most ten times a second and
 // only when it changes (shared/bridge.js's reporter; Jñānadvāra doesn't load bridge.js). The
 // first scroll after a quiet spell is told at once: a page's timers run late in a covered window.
@@ -164,6 +165,9 @@ fn on_uri(v voidptr, _ voidptr, data voidptr) {
 	}
 	if t == app.peek {
 		C.gtk_label_set_text(app.peek_host, cs(peek_name(url)))
+	}
+	if active_id() == num(data) && app.ai_dock_open {
+		ai_update_site_label()
 	}
 	store_bar_update()
 }
@@ -321,6 +325,7 @@ fn add_scripts(ucm voidptr) {
 	add_script(ucm, ease_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, veil_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
+	add_script(ucm, agent_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	// WebKitGTK has no passkeys: the page gets ours, before its own scripts.
 	if keeper() == 'bitwarden' {
 		user_script(ucm, passkeys_js, false, true, [], [], false)
@@ -604,6 +609,46 @@ fn on_js_done(v voidptr, res voidptr, data voidptr) {
 		then_test { test_answer(answer) }
 		else {}
 	}
+}
+
+fn eval_js_cb(v voidptr, js string, cb fn (string)) {
+	if v == unsafe { nil } {
+		cb('')
+		return
+	}
+	app.js_seq++
+	seq := app.js_seq
+	app.js_cbs[seq] = cb
+	C.webkit_web_view_evaluate_javascript(v, cs(js), -1, unsafe { nil }, unsafe { nil },
+		unsafe { nil }, on_js_cb_done, ptr(seq))
+}
+
+fn on_js_cb_done(v voidptr, res voidptr, data voidptr) {
+	seq := num(data)
+	cb := app.js_cbs[seq] or {
+		value := C.webkit_web_view_evaluate_javascript_finish(v, res, unsafe { nil })
+		if value != unsafe { nil } {
+			C.g_object_unref(value)
+		}
+		return
+	}
+	app.js_cbs.delete(seq)
+	value := C.webkit_web_view_evaluate_javascript_finish(v, res, unsafe { nil })
+	mut answer := ''
+	if value != unsafe { nil } {
+		answer = take(C.jsc_value_to_string(value))
+		C.g_object_unref(value)
+	}
+	cb(answer)
+}
+
+fn eval_agent_js(v voidptr, call_expr string, cb fn (string)) {
+	if v == unsafe { nil } {
+		cb('')
+		return
+	}
+	wrapped_js := '(function(){ if (typeof window.__searchAgentSnapshot !== "function") { ${agent_js} } return (${call_expr}); })()'
+	eval_js_cb(v, wrapped_js, cb)
 }
 
 fn read_mode() {

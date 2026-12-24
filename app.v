@@ -23,8 +23,17 @@ mut:
 	group      int    // its Group's id, 0 for none
 	original   string // the address before Translate Page, for Show Original
 	read       f32    // how far down its page you are, nought to one
-	loads      u32    // page loads finished (the self-test waits on it)
-	loaded     string // the address its page was loaded from; `url` may be ahead, a page still on its way
+	loads           u32    // page loads finished (the self-test waits on it)
+	loaded          string // the address its page was loaded from; `url` may be ahead, a page still on its way
+	agent_owned     bool
+	human_took_over bool
+}
+
+struct ChatTurn {
+	role     string // 'user' or 'assistant'
+	content  string
+	site     string
+	is_error bool
 }
 
 fn (t &Tab) name() string {
@@ -198,11 +207,32 @@ mut:
 	ext_done        chan Fetched
 	popup           &Popup = unsafe { nil }
 	ext_bar         voidptr // pinned extensions' buttons beside the extensions door
-	ai_door         voidptr // AI assistant sparkles door
-	ai_dock         voidptr // persistent right-side docked AI chat pane
-	ai_dock_open    bool
-	ai_entry        voidptr
-	ai_out          voidptr
+	ai_door             voidptr // AI assistant sparkles door
+	ai_dock             voidptr // persistent right-side docked AI chat pane
+	ai_dock_open        bool
+	ai_entry            voidptr
+	ai_out              voidptr
+	ai_chat             []ChatTurn
+	ai_scope            string = 'tab'
+	ai_busy             bool
+	ai_site_lbl         voidptr
+	ai_thread           voidptr
+	ai_scroll           voidptr
+	ai_send_btn         voidptr
+	ai_clear_btn        voidptr
+	js_seq              u64
+	js_cbs              map[u64]fn (string)
+	snap_seq            u64
+	snap_cbs            map[u64]fn (string)
+	mcp_running         bool
+	mcp_session_client  string
+	mcp_session_name    string
+	mcp_session_summary string
+	mcp_last_active     u64
+	mcp_navigating      bool
+	agent_bar           voidptr
+	agent_bar_label     voidptr
+	agent_bar_sub       voidptr
 	ext_strip       voidptr // and across the top, before +
 	set_page        voidptr // Settings' page, in the stack once it was first shown
 	set_nav         voidptr
@@ -416,6 +446,30 @@ fn build() {
 	C.gtk_widget_set_no_show_all(app.store_bar, 1)
 	pack(page_side, app.store_bar, false, 0)
 
+	// Active MCP agent banner: visible only while an agent session or background tabs exist.
+	app.agent_bar = hbox(10)
+	add_class(app.agent_bar, 'agentbar')
+	part_name(app.agent_bar, 'agent-bar')
+	agent_icon := drawn('bot', 15)
+	add_class(agent_icon, 'glyph')
+	pack(app.agent_bar, agent_icon, false, 0)
+	agent_words := vbox(1)
+	app.agent_bar_label = label('')
+	add_class(app.agent_bar_label, 'head')
+	app.agent_bar_sub = label('')
+	add_class(app.agent_bar_sub, 'sub')
+	pack(agent_words, app.agent_bar_label, false, 0)
+	pack(agent_words, app.agent_bar_sub, false, 0)
+	pack(app.agent_bar, agent_words, true, 0)
+	agent_stop := icon_flat_button('Stop', 'stop')
+	add_class(agent_stop, 'act')
+	pointer(agent_stop)
+	C.gtk_widget_set_valign(agent_stop, C.GTK_ALIGN_CENTER)
+	connect(agent_stop, 'clicked', on_agent_stop, unsafe { nil })
+	pack(app.agent_bar, agent_stop, false, 0)
+	C.gtk_widget_set_no_show_all(app.agent_bar, 1)
+	pack(page_side, app.agent_bar, false, 0)
+
 	overlay := C.gtk_overlay_new()
 	app.stage = overlay
 	add_class(overlay, 'stage')
@@ -566,8 +620,8 @@ fn build() {
 	C.gtk_widget_set_no_show_all(app.passkey_card, 1)
 	C.gtk_overlay_add_overlay(overlay, app.passkey_card)
 
-	app.ai_dock = vbox(8)
-	add_class(app.ai_dock, 'panel')
+	app.ai_dock = vbox(10)
+	add_class(app.ai_dock, 'ai-dock')
 	C.gtk_widget_set_size_request(app.ai_dock, 340, -1)
 	C.gtk_widget_set_no_show_all(app.ai_dock, 1)
 	root_box := hbox(0)
@@ -827,6 +881,7 @@ fn on_destroy(_ voidptr, _ voidptr) {
 
 fn on_sleep_tick(_ voidptr) int {
 	sleep_idle()
+	mcp_cleanup_idle_tabs()
 	return 1
 }
 
@@ -1020,7 +1075,11 @@ label.gbar { min-width: 3px; min-height: 14px; border-radius: 2px; font-size: 1p
   border-radius: 9px; color: @muted; outline: none;
 }
 .rows row.group:hover { background-color: @hover; }
-.rows row.group label.title, button.chip.group label.title { font-size: 12.5px; font-weight: 500; color: @muted; }
+.rows row.row.live label, .rows row.row label.title { color: @ink; }
+.rows row.row button.x { color: @muted; }
+button.newtab, button.newtab label { color: @muted; }
+button.newtab:hover, button.newtab:hover label { color: @ink; }
+.rows row.group, .rows row.group label.title, button.chip.group label.title { font-size: 12.5px; font-weight: 500; color: @muted; }
 .rows row.group image { color: @muted; }
 .rows row entry.address, .chip entry.address {
   min-height: 20px; margin-left: -5px; padding: 0 5px; border: none; border-radius: 5px; box-shadow: none; outline: none;
@@ -1183,6 +1242,68 @@ button.swatch {
 .storebar button.act:hover { background-color: @faint; }
 .storebar button.act.primary, .storebar button.act.primary:hover { background-color: @ink; color: @ground; font-weight: 500; }
 .storebar button.act.primary:hover { opacity: 0.9; }
+.agentbar {
+  margin: 8px 8px 0 8px; padding: 6px 12px; min-height: 44px; border-radius: 10px;
+  background-color: @ground; border: 1px solid @hairline; color: @ink;
+}
+.column-left .agentbar { margin-left: 0; }
+.column-right .agentbar { margin-right: 0; }
+.agentbar .glyph { color: @muted; }
+.agentbar label.head { font-size: 12.5px; font-weight: 600; color: @ink; }
+.agentbar label.sub { font-size: 11.5px; color: @setmuted; }
+.agentbar button.act {
+  min-height: 26px; padding: 0 10px; border: none; border-radius: 7px; box-shadow: none;
+  background-image: none; background-color: @wash; color: @ink; font-size: 12px;
+}
+.agentbar button.act:hover { background-color: @faint; }
+.ai-dock {
+  background-color: @ground; border-left: 1px solid @hairline; padding: 12px;
+}
+.ai-ctx {
+  padding: 5px 8px; border-radius: 8px; background-color: @hover; border: 1px solid @hairline;
+}
+.ai-ctx .glyph { color: @setmuted; }
+.ai-ctx label.sub { font-size: 12px; color: @setmuted; }
+button.ai-scope {
+  min-height: 22px; padding: 0 8px; border: none; border-radius: 6px; box-shadow: none;
+  background-image: none; background-color: @wash; color: @ink; font-size: 11.5px; font-weight: 500;
+}
+button.ai-scope:hover { background-color: @faint; }
+button.ai-action {
+  min-height: 28px; padding: 0 9px; border: 1px solid @hairline; border-radius: 8px; box-shadow: none;
+  background-image: none; background-color: @hover; color: @ink; font-size: 12px;
+}
+button.ai-action:hover { background-color: @wash; }
+.ai-msg {
+  padding: 9px 11px; border-radius: 10px; border: 1px solid @hairline;
+}
+.ai-msg.ai-user {
+  background-color: @wash; border-color: @hairline;
+}
+.ai-msg.ai-assistant {
+  background-color: @hover; border-color: @hairline;
+}
+.ai-msg.ai-err {
+  background-color: @ground; border-color: @faint;
+}
+.ai-msg label.ai-role { font-size: 11px; font-weight: 600; color: @setmuted; }
+.ai-msg label.ai-site { font-size: 11px; color: @setmuted; }
+.ai-msg label.ai-text { font-size: 12.5px; color: @ink; }
+.ai-empty { padding: 18px 8px; }
+.ai-empty label.setdesc { font-size: 12.5px; color: @setmuted; }
+.ai-thinking label.setdesc { font-size: 12px; color: @setmuted; }
+.ai-composer entry {
+  min-height: 32px; padding: 0 9px; border: 1px solid @faint; border-radius: 8px;
+  box-shadow: none; outline: none; background-image: none; background-color: @ground; color: @ink; font-size: 12.5px;
+}
+.ai-composer entry:focus { border-color: @ink; }
+button.ai-send {
+  min-width: 32px; min-height: 32px; padding: 0; border: none; border-radius: 8px; box-shadow: none;
+  background-image: none; background-color: @ink; color: @ground;
+}
+button.ai-send:hover { opacity: 0.9; }
+button.ai-send:disabled { opacity: 0.4; }
+.ai-dock button, .agentbar button { outline: 2px solid @ink; outline-offset: 1px; -gtk-outline-radius: 8px; }
 /* A box in a row has one line round it: its own, no inner frame. */
 .setbody entry {
   min-height: 30px; padding: 0 8px; border: 1px solid @faint; border-radius: 8px; box-shadow: none;
@@ -1882,7 +2003,11 @@ fn on_tab_clicked(b voidptr, _ voidptr) {
 // A click on a tab: brings it to the front. On the one already there, its title gives way
 // to its address, selected and ready to change. (A pin shows neither.)
 fn tab_clicked(id u64) {
-	t := tab(id) or { return }
+	mut t := tab(id) or { return }
+	if t.agent_owned && !t.human_took_over {
+		t.human_took_over = true
+		agent_bar_update()
+	}
 	if id != active_id() || t.url == '' || t.pinned || is_settings(id) {
 		show_tab(id)
 		return
@@ -2158,6 +2283,9 @@ fn show_tab(id u64) {
 	}
 	// Behind the sidebar follows the front tab, so the background is looked at every time.
 	paint_wall()
+	if app.ai_dock_open {
+		ai_update_site_label()
+	}
 	render()
 	save_soon()
 	ext_broadcast('tabs.onActivated', json2.Any([json2.Any({

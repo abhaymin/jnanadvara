@@ -4,7 +4,7 @@ module syncnative
 #flag -lantarjala_core
 
 fn C.antarjala_sync_create_vault_v1() &char
-fn C.antarjala_sync_mounted_v1(input &u8, len usize) &char
+fn C.antarjala_sync_mounted_v1(input &u8, len uint) &char
 fn C.antarjala_sync_free_v1(result &char)
 
 fn take_result(raw &char) !string {
@@ -31,5 +31,5 @@ pub fn sync_mounted(request_json string) !string {
 	if request_json.len == 0 || request_json.len > 8 * 1024 * 1024 + 8192 {
 		return error('invalid sync request size')
 	}
-	return take_result(C.antarjala_sync_mounted_v1(request_json.str, usize(request_json.len)))
+	return take_result(C.antarjala_sync_mounted_v1(request_json.str, uint(request_json.len)))
 }
