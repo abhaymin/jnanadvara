@@ -137,6 +137,7 @@ mut:
 	bookmarks       []Bookmark
 	hidden          map[string][]Hidden
 	downloads       []Download
+	download_scans  map[string]string
 	system_dark     bool
 	full            bool // the window is in full screen
 	saving          bool
@@ -861,6 +862,7 @@ fn restore() {
 	app.settings = load_settings()
 	speak(app.settings.language)
 	app.history = load_history()
+	app.closed = load_closed_tabs()
 	app.bookmarks = load_bookmarks()
 	app.hidden = load_hidden()
 	app.downloads = load_downloads()
@@ -919,9 +921,10 @@ fn save_now() {
 	save('session.json', session_now())
 	save('settings.json', app.settings)
 	save('history.json', app.history)
+	save('closed-tabs.json', closed_for_disk(app.closed))
 	save('bookmarks.json', app.bookmarks)
 	save('hidden.json', app.hidden)
-	save('downloads.json', app.downloads)
+	save('downloads.json', downloads_for_disk(app.downloads))
 }
 
 fn on_any_press(_ voidptr, _ int, _ f64, _ f64, _ voidptr) {
@@ -2207,12 +2210,7 @@ fn close_tab(id u64) {
 			u64(0)
 		}
 	}
-	if !t.private && t.url != '' {
-		app.closed << SavedTab{
-			url:   t.url
-			title: t.title
-		}
-	}
+	remember_closed(mut app.closed, t.url, t.title, t.private)
 	drop_view(mut t)
 	if t.icon != unsafe { nil } {
 		C.g_object_unref(t.icon)

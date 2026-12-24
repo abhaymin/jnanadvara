@@ -3,6 +3,7 @@
 module main
 
 import os
+import time
 import x.json2
 
 fn close_panel() {
@@ -53,7 +54,15 @@ fn on_list_search(e voidptr, _ voidptr) {
 fn on_list_row(_ voidptr, row voidptr, _ voidptr) {
 	match app.panel_open {
 		'history', 'bookmarks' { go_to(get_str(row, c'url')) }
-		'downloads' { launch(get_str(row, c'path')) }
+		'downloads' {
+			path := get_str(row, c'path')
+			if app.download_scans[path] !in ['Scanning', 'Detection reported'] && direct_download(path) && os.is_file(path) && !os.is_link(path)
+				&& app.downloads.any(it.done && it.path == path) {
+				launch(path)
+			} else {
+				show_note('Direct open blocked. Review this download in its folder.')
+			}
+		}
 		else {}
 	}
 }
@@ -182,7 +191,8 @@ fn fill_history(text string) {
 
 fn on_clear_history(_ voidptr, _ voidptr) {
 	app.history.clear()
-	save_soon()
+	app.closed.clear()
+	save_now()
 	close_panel()
 	show_note('History cleared')
 }
@@ -271,6 +281,19 @@ fn downloads_panel() {
 	}
 	pack(app.panel, acts, false, 0)
 	panel_list('Search downloads')
+	if !app.downloads.any(it.done) {
+		return
+	}
+	clear_button := flat_button('Clear finished')
+	C.gtk_widget_set_halign(clear_button, C.GTK_ALIGN_START)
+	connect(clear_button, 'clicked', on_clear_finished_downloads, unsafe { nil })
+	pack(app.panel, clear_button, false, 0)
+}
+
+fn on_clear_finished_downloads(_ voidptr, _ voidptr) {
+	app.downloads = unfinished_downloads(app.downloads)
+	save_now()
+	close_panel()
 }
 
 fn on_dl_door(_ voidptr, _ voidptr) {
@@ -330,11 +353,32 @@ fn fill_downloads(text string) {
 		t := label(os.file_name(d.path))
 		C.gtk_label_set_ellipsize(t, C.PANGO_ELLIPSIZE_END)
 		pack(col, t, false, 0)
-		sub := label('${tr(if d.done { 'Done' } else { 'Stopped' })} · ${host(d.url)}')
+		status := if d.path in app.download_scans {
+			app.download_scans[d.path]
+		} else if !d.done {
+			tr('Stopped')
+		} else if !direct_download(d.path) {
+			'Review in folder'
+		} else {
+			tr('Done')
+		}
+		sub := label('${status} · ${host(d.url)}')
 		C.gtk_label_set_ellipsize(sub, C.PANGO_ELLIPSIZE_MIDDLE)
 		add_class(sub, 'sub')
 		pack(col, sub, false, 0)
 		pack(b, col, true, 0)
+		if d.done && os.is_file('/usr/bin/clamscan') {
+			scan := C.gtk_button_new_with_label(cs('Scan locally'))
+			set_str(scan, c'path', d.path)
+			connect(scan, 'clicked', on_local_scan, unsafe { nil })
+			pack(b, scan, false, 0)
+		}
+		if can_report(d.path) {
+			check := C.gtk_button_new_with_label(cs('Send SHA-256 to VirusTotal'))
+			set_str(check, c'path', d.path)
+			connect(check, 'clicked', on_report_download, unsafe { nil })
+			pack(b, check, false, 0)
+		}
 		if d.url != '' {
 			cp := icon_flat_button('Copy link', 'copy')
 			set_str(cp, c'url', d.url)
@@ -359,7 +403,7 @@ fn on_show_folder(b voidptr, _ voidptr) {
 }
 
 fn launch(path string) {
-	C.g_app_info_launch_default_for_uri(cs('file://${path}'), unsafe { nil }, unsafe { nil })
+	C.g_app_info_launch_default_for_uri(cs(local_uri(path)), unsafe { nil }, unsafe { nil })
 }
 
 fn hidden_panel() {
@@ -928,10 +972,12 @@ fn inspect(id u64) {
 
 // ---- downloads ----
 
-fn on_download_started(_ voidptr, d voidptr, _ voidptr) {
+fn on_download_started(context voidptr, d voidptr, _ voidptr) {
 	connect(d, 'decide-destination', on_decide_destination, unsafe { nil })
 	connect(d, 'received-data', on_received_data, unsafe { nil })
-	connect(d, 'finished', on_download_finished, unsafe { nil })
+	// Capture the originating context at start; the tab may close before completion.
+	private := context == app.private_context
+	connect(d, 'finished', on_download_finished, ptr(if private { u64(1) } else { u64(0) }))
 	connect(d, 'failed', on_download_failed, unsafe { nil })
 }
 
@@ -948,7 +994,7 @@ fn on_decide_destination(d voidptr, suggested &char, _ voidptr) int {
 	for n := 1; os.exists(path); n++ {
 		path = os.join_path(dir, '${stem} (${n})${ext}')
 	}
-	C.webkit_download_set_destination(d, cs('file://${path}'))
+	C.webkit_download_set_destination(d, cs(local_uri(path)))
 	pill_show(name)
 	return 1
 }
@@ -960,7 +1006,7 @@ fn pill_show(text string) {
 }
 
 fn destination_name(d voidptr) string {
-	return vstr(C.webkit_download_get_destination(d)).all_after_last('/')
+	return os.file_name(download_path(d))
 }
 
 fn on_received_data(d voidptr, _ u64, _ voidptr) {
@@ -968,16 +1014,18 @@ fn on_received_data(d voidptr, _ u64, _ voidptr) {
 	pill_show('${destination_name(d)} — ${pct:.0f}%')
 }
 
-fn on_download_finished(d voidptr, _ voidptr) {
-	path := vstr(C.webkit_download_get_destination(d)).trim_string_left('file://')
+fn on_download_finished(d voidptr, data voidptr) {
+	private := num(data) != 0
+	path := download_path(d)
 	request := C.webkit_download_get_request(d)
 	url := if request == unsafe { nil } { '' } else { vstr(C.webkit_uri_request_get_uri(request)) }
 	response := C.webkit_download_get_response(d)
 	ok := response == unsafe { nil } || C.webkit_uri_response_get_status_code(response) < 400
 	app.downloads << Download{
-		url:  url
+		url:  if private { '' } else { url }
 		path: path
 		done: ok
+		private: private
 	}
 	save_soon()
 	pill_show(fill(if ok { 'Done: {name}' } else { 'Stopped: {name}' }, {'name': path.all_after_last('/')}))
@@ -1235,4 +1283,83 @@ fn on_ai_tidy(_ voidptr, _ voidptr) {
 		}
 	}
 	ai_set_output(if lines.len > 0 { lines.join('\n') } else { tr("The AI's suggested groups couldn't be read. Try again.") })
+}
+
+fn can_report(path string) bool {
+	t := tab(active_id()) or { return false }
+	return app.downloads.any(it.path == path && report_allowed(it.done, it.private, t.private))
+		&& !app.downloads.any(it.path == path && it.private)
+}
+
+fn on_report_download(b voidptr, _ voidptr) {
+	path := get_str(b, c'path')
+	if !can_report(path) {
+		return
+	}
+	j := &Job{
+		then: fn [path] (hash string, fail string) {
+			if fail != '' {
+				show_note('Could not read download. No report requested.')
+			} else if can_report(path) {
+				go_to(report_address(hash))
+			}
+		}
+	}
+	app.jobs << j
+	spawn hash_job(path, j)
+}
+
+fn hash_job(path string, j &Job) {
+	mut m := unsafe { j }
+	m.out = download_hash(path) or {
+		m.fail = 'read'
+		''
+	}
+	C.g_idle_add(on_job_done, voidptr(j))
+}
+
+fn local_uri(path string) string {
+	return take(C.g_filename_to_uri(cs(path), unsafe { nil }, unsafe { nil }))
+}
+
+fn download_path(d voidptr) string {
+	return take(C.g_filename_from_uri(C.webkit_download_get_destination(d), unsafe { nil }, unsafe { nil }))
+}
+
+fn on_local_scan(b voidptr, _ voidptr) {
+	path := get_str(b, c'path')
+	if app.download_scans[path] in ['Scanning', 'Detection reported'] || !os.is_abs_path(path)
+		|| os.is_link(path) || !os.is_file(path) {
+		return
+	}
+	app.download_scans[path] = 'Scanning'
+	show_note('Scanning with ClamAV')
+	j := &Job{
+		then: fn [path] (out string, _ string) {
+			app.download_scans[path] = out
+			show_note('${os.file_name(path)} · ${out}')
+		}
+	}
+	app.jobs << j
+	spawn scan_job(path, j)
+}
+
+fn scan_job(path string, j &Job) {
+	mut m := unsafe { j }
+	mut p := os.new_process('/usr/bin/clamscan')
+	p.set_args(['--quiet', '--no-summary', path])
+	p.run()
+	defer { p.close() }
+	mut timed_out := false
+	for i := 0; p.is_alive(); i++ {
+		if i >= 1200 {
+			timed_out = true
+			p.signal_kill()
+			break
+		}
+		time.sleep(50 * time.millisecond)
+	}
+	p.wait()
+	m.out = if timed_out { 'Scan timed out' } else { scan_label(p.code) }
+	C.g_idle_add(on_job_done, voidptr(j))
 }

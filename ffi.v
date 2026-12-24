@@ -561,3 +561,6 @@ fn clipboard() voidptr {
 fn entry_text(e voidptr) string {
 	return vstr(C.gtk_entry_get_text(e))
 }
+
+fn C.g_filename_to_uri(path &char, hostname &char, err voidptr) &char
+fn C.g_filename_from_uri(uri &char, hostname voidptr, err voidptr) &char
