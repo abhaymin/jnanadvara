@@ -666,5 +666,8 @@
  "Save logins as you sign in, import in Settings, or add one here.": "Save logins as you sign in, import in Settings, or add one here.",
  "Copy username": "Copy username",
  "Edit": "Edit",
- "Install libantarjala_core.so for AI assistant": "Install libantarjala_core.so for AI assistant"
+ "Install libantarjala_core.so for AI assistant": "Install libantarjala_core.so for AI assistant",
+ "Direct open blocked. Review this download in its folder.": "Direct open blocked. Review this download in its folder.",
+ "Could not read download. No report requested.": "Could not read download. No report requested.",
+ "Scanning with ClamAV": "Scanning with ClamAV"
 }
