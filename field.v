@@ -28,6 +28,18 @@ fn on_field_left(_ voidptr) int {
 	return 0
 }
 
+fn blank_in_front() bool {
+	return (tab(active_id()) or { &Tab{} }).url == ''
+}
+
+fn on_reposition_field(_ voidptr) int {
+	if visible(app.field) {
+		place_field()
+		sync_split_blank_prompts()
+	}
+	return 0
+}
+
 fn field_open(mode Mode) {
 	app.mode = mode
 	t := tab(active_id()) or { &Tab{} }
@@ -45,6 +57,10 @@ fn field_open(mode Mode) {
 	close_panel()
 	place_field()
 	reveal(app.field)
+	sync_split_blank_prompts()
+	if cur().shown().len > 1 {
+		C.g_idle_add(on_reposition_field, unsafe { nil })
+	}
 	if mode == .address && !blank {
 		site_switches()
 	} else {
@@ -75,10 +91,17 @@ fn place_field() {
 }
 
 fn field_close() {
+	if blank_in_front() {
+		if app.mode == .tabs {
+			field_open(.address)
+		}
+		return
+	}
 	if !visible(app.field) {
 		return
 	}
 	C.gtk_widget_hide(app.field)
+	sync_split_blank_prompts()
 	v := view_of(active_id())
 	if v != unsafe { nil } {
 		C.gtk_widget_grab_focus(v)

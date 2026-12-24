@@ -6,7 +6,11 @@ import os
 import x.json2
 
 fn close_panel() {
+	was_open := visible(app.panel)
 	C.gtk_widget_hide(app.panel)
+	if was_open && blank_in_front() {
+		field_open(.address)
+	}
 }
 
 fn on_close_panel(_ voidptr, _ voidptr) {
@@ -123,14 +127,19 @@ fn ago(at u64) string {
 
 fn open_panel(which string) {
 	if which == 'ai' && app.settings.ai_docked {
-		close_panel()
+		C.gtk_widget_hide(app.panel)
 		app.ai_dock_open = !app.ai_dock_open
 		if app.ai_dock_open {
+			C.gtk_widget_hide(app.field)
+			sync_split_blank_prompts()
 			clear(app.ai_dock)
 			build_ai_ui(app.ai_dock, true)
 			C.gtk_widget_show_all(app.ai_dock)
 		} else {
 			C.gtk_widget_hide(app.ai_dock)
+			if blank_in_front() {
+				field_open(.address)
+			}
 		}
 		return
 	}
@@ -139,7 +148,8 @@ fn open_panel(which string) {
 		return
 	}
 	app.panel_open = which
-	field_close()
+	C.gtk_widget_hide(app.field)
+	sync_split_blank_prompts()
 	clear(app.panel)
 	match which {
 		'history' { history_panel() }
@@ -723,13 +733,100 @@ fn paned() voidptr {
 	return app.split_paned
 }
 
-fn show_split(ids []u64) {
-	// A blank tab in a split still needs a page to stand in its place.
-	views := ids.map(ensure_view(it))
-	if views.any(it == unsafe { nil }) {
+fn make_blank_pane(id u64, i int) voidptr {
+	ev := C.gtk_event_box_new()
+	C.gtk_event_box_set_visible_window(ev, 0)
+	C.gtk_widget_add_events(ev, C.GDK_BUTTON_PRESS_MASK)
+	pane_box := vbox(0)
+	add_class(pane_box, 'wall', 'blank-pane')
+	btn := C.gtk_button_new()
+	add_class(btn, 'blank-field')
+	C.gtk_widget_set_can_focus(btn, 0)
+	C.gtk_widget_set_halign(btn, C.GTK_ALIGN_FILL)
+	C.gtk_widget_set_valign(btn, C.GTK_ALIGN_START)
+	C.gtk_widget_set_margin_start(btn, 16)
+	C.gtk_widget_set_margin_end(btn, 16)
+	C.gtk_widget_set_margin_top(btn, if i >= 2 { 48 } else { 96 })
+	inner := hbox(8)
+	l := label(tr('Search or enter address'))
+	C.gtk_label_set_ellipsize(l, C.PANGO_ELLIPSIZE_END)
+	pack(inner, l, true, 0)
+	pack(inner, drawn('search', 15), false, 0)
+	C.gtk_container_add(btn, inner)
+	C.gtk_widget_set_no_show_all(btn, 1)
+	C.gtk_widget_show_all(inner)
+	C.g_object_set_data(btn, c'blank-tab', ptr(id))
+	connect(btn, 'clicked', on_blank_pane_click, unsafe { nil })
+	pack(pane_box, btn, false, 0)
+	C.gtk_container_add(ev, pane_box)
+	C.g_object_set_data(ev, c'blank-tab', ptr(id))
+	C.g_object_set_data(ev, c'blank-btn', btn)
+	connect(ev, 'button-press-event', on_blank_pane_press, unsafe { nil })
+	return ev
+}
+
+fn on_blank_pane_click(btn voidptr, _ voidptr) {
+	id := num(C.g_object_get_data(btn, c'blank-tab'))
+	if id != 0 {
+		show_tab(id)
+		field_open(.address)
+	}
+}
+
+fn on_blank_pane_press(ev voidptr, _ voidptr, _ voidptr) int {
+	id := num(C.g_object_get_data(ev, c'blank-tab'))
+	if id != 0 {
+		show_tab(id)
+		field_open(.address)
+	}
+	return 0
+}
+
+fn blank_pane_for(sheet voidptr, id u64) voidptr {
+	for c in children_of(sheet) {
+		if num(C.g_object_get_data(c, c'blank-tab')) == id {
+			return c
+		}
+	}
+	return unsafe { nil }
+}
+
+fn sync_split_blank_prompts() {
+	if app.quarters.len == 0 {
 		return
 	}
+	field_up := visible(app.field)
+	active := active_id()
+	for i, sheet in app.quarters {
+		wide := C.gtk_widget_get_allocated_width(sheet)
+		top := if i >= 2 || (wide > 0 && wide - 32 < 560) { 48 } else { 96 }
+		for c in children_of(sheet) {
+			btn := C.g_object_get_data(c, c'blank-btn')
+			if btn != unsafe { nil } {
+				id := num(C.g_object_get_data(c, c'blank-tab'))
+				C.gtk_widget_set_margin_top(btn, top)
+				C.gtk_widget_set_visible(btn, gb(!(id == active && field_up)))
+			}
+		}
+	}
+}
+
+fn show_split(ids []u64) {
 	p := paned()
+	mut views := []voidptr{}
+	for i, id in ids {
+		is_blank := (tab(id) or { &Tab{} }).url == ''
+		v := if is_blank {
+			existing := if i < app.quarters.len { blank_pane_for(app.quarters[i], id) } else { unsafe { nil } }
+			if existing != unsafe { nil } { existing } else { make_blank_pane(id, i) }
+		} else {
+			ensure_view(id)
+		}
+		if v == unsafe { nil } {
+			return
+		}
+		views << v
+	}
 	for i, sheet in app.quarters {
 		v := if i < views.len { views[i] } else { unsafe { nil } }
 		// Another split gives its pages back first.
@@ -765,8 +862,10 @@ fn show_split(ids []u64) {
 	if views.len > 2 && C.gtk_paned_get_position(side) <= 0 {
 		C.gtk_paned_set_position(side, C.gtk_widget_get_allocated_height(app.stack) / 2)
 	}
-	if !visible(app.field) {
-		C.gtk_widget_grab_focus(view_of(active_id()))
+	sync_split_blank_prompts()
+	v := view_of(active_id())
+	if v != unsafe { nil } && !visible(app.field) {
+		C.gtk_widget_grab_focus(v)
 	}
 }
 
@@ -935,6 +1034,9 @@ fn on_ai_dock_toggle(_ voidptr, _ voidptr) {
 fn on_ai_dock_close(_ voidptr, _ voidptr) {
 	app.ai_dock_open = false
 	C.gtk_widget_hide(app.ai_dock)
+	if blank_in_front() {
+		field_open(.address)
+	}
 }
 
 fn ai_panel() {

@@ -73,7 +73,8 @@ fn show_section(id string) {
 // The Settings tab already in this space, else a new one beside this tab.
 fn open_settings() {
 	close_panel()
-	field_close()
+	C.gtk_widget_hide(app.field)
+	sync_split_blank_prompts()
 	for t in cur().tabs {
 		if t.url == settings_url {
 			show_tab(t.id)

@@ -382,7 +382,6 @@ fn build() {
 
 	// The page side: the strip (tabs across the top), then the stage.
 	page_side := vbox(0)
-	app.page_side = page_side
 	add_class(page_side, 'main')
 	app.strip = hbox(0)
 	add_class(app.strip, 'strip')
@@ -552,6 +551,7 @@ fn build() {
 	C.gtk_widget_set_size_request(app.ai_dock, 340, -1)
 	C.gtk_widget_set_no_show_all(app.ai_dock, 1)
 	root_box := hbox(0)
+	app.page_side = root_box
 	pack(root_box, page_side, true, 0)
 	pack(root_box, app.ai_dock, false, 0)
 	app.frame = C.gtk_paned_new(C.GTK_ORIENTATION_HORIZONTAL)
@@ -1043,6 +1043,13 @@ paned.frame > separator { background-clip: content-box; }
 }
 .peekbar { padding: 0 6px 0 14px; }
 .peekbar label { color: @muted; font-size: 12px; }
+button.blank-field {
+  background-color: @ground; color: @muted;
+  border: 1px solid @hairline; border-radius: 12px; padding: 8px 16px;
+  min-height: 40px; font-size: 17px;
+  box-shadow: 0 16px 48px @shadow; background-image: none;
+}
+button.blank-field:hover { border-color: @muted; color: @ink; }
 .peekbar button.flat {
   border: none; box-shadow: none; background: @wash; color: @ink;
   border-radius: 8px; padding: 2px 10px; min-height: 24px;
@@ -2074,6 +2081,8 @@ fn show_tab(id u64) {
 	if app.peek != unsafe { nil } && (si != app.space || id != app.spaces[si].active) {
 		close_peek()
 	}
+	prev_id := cur().active
+	was_blank := (tab(prev_id) or { &Tab{} }).url == ''
 	app.space = si
 	mut s := app.spaces[si]
 	s.active = id
@@ -2081,7 +2090,7 @@ fn show_tab(id u64) {
 	mut t := tab(id) or { return }
 	t.used = now()
 	// The field a blank tab was showing doesn't follow to a tab with a page.
-	if t.url != '' && app.mode == .address && entry_text(app.entry) == '' {
+	if t.url != '' && app.mode == .address && (entry_text(app.entry) == '' || was_blank) {
 		C.gtk_widget_hide(app.field)
 	}
 	if in_split {
@@ -2089,7 +2098,8 @@ fn show_tab(id u64) {
 	} else if t.url == settings_url {
 		unsplit_stage()
 		settings_show()
-	} else if t.url == '' && t.view == unsafe { nil } {
+	} else if t.url == '' {
+		unsplit_stage()
 		C.gtk_stack_set_visible_child_name(app.stack, c'blank')
 		paint_tiles()
 	} else {
@@ -2101,6 +2111,11 @@ fn show_tab(id u64) {
 				C.gtk_widget_grab_focus(v)
 			}
 		}
+	}
+	if t.url == '' {
+		field_open(.address)
+	} else {
+		sync_split_blank_prompts()
 	}
 	C.gtk_window_set_title(app.window, cs('${t.name()} — Jñānadvāra'))
 	// Behind the sidebar follows the front tab, so the background is looked at every time.
@@ -2154,6 +2169,9 @@ fn load_tab(id u64, url string) {
 		return
 	}
 	t.url = url
+	if id == active_id() {
+		C.gtk_widget_hide(app.field)
+	}
 	if t.view != unsafe { nil } {
 		page_open(t.view, url)
 	} else {
