@@ -85,6 +85,19 @@ struct PendingSave {
 	existing_id string
 }
 
+// Active in-memory virtual keyboard typing session (zeroed before clearing).
+struct VirtualTypeSession {
+mut:
+	serial          u64
+	tab             u64
+	origin          string
+	token           string
+	ready           bool
+	clear_clipboard bool
+	chars           []rune
+	index           int
+}
+
 @[heap]
 struct App {
 mut:
@@ -178,6 +191,8 @@ mut:
 	offering        bool
 	vault_pending   Pending
 	vault_save      PendingSave
+	vtype           VirtualTypeSession
+	vtype_seq       u64
 	pw_door         voidptr
 	pw_gen_open     bool
 	pw_gen_preview  string
@@ -2314,6 +2329,9 @@ fn show_tab(id u64) {
 		close_peek()
 	}
 	prev_id := cur().active
+	if id != prev_id && app.vtype.serial != 0 {
+		virtual_type_cancel(true)
+	}
 	was_blank := (tab(prev_id) or { &Tab{} }).url == ''
 	app.space = si
 	mut s := app.spaces[si]
@@ -2432,6 +2450,9 @@ fn close_tab(id u64) {
 		s.active = s.splits[beside].filter(it != id)[0]
 	}
 	i := s.tabs.map(it.id).index(id)
+	if app.vtype.serial != 0 && app.vtype.tab == id {
+		virtual_type_cancel(false)
+	}
 	passkey_gone(id)
 	mut t := s.tabs[i]
 	s.tabs.delete(i)

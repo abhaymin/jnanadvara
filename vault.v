@@ -5,6 +5,7 @@ module main
 
 import json2
 import os
+import rand
 import time
 
 fn keep_password(h string, user string, pass string) bool {
@@ -35,11 +36,13 @@ fn forget_password(h string, user string) {
 }
 
 struct FormSaid {
-	kind string
-	user string
-	pass string
-	mode string
-	auto bool
+	kind  string
+	user  string
+	pass  string
+	mode  string
+	auto  bool
+	token string
+	ok    bool
 }
 
 // ---- who keeps the passwords (SPEC.md › Password managers) ----
@@ -637,6 +640,211 @@ fn fill_generated(id u64, url string, pass string) {
 	forms_js(id, url, 'window.__searchFillGenerated && window.__searchFillGenerated(${json2.encode(pass)})')
 }
 
+const max_vtype_len = 512
+
+// Strips control characters (newlines, tabs, NUL, DEL) and caps length so
+// virtual typing can never auto-submit forms or Tab into visible inputs.
+fn sanitize_virtual_type(raw string) []rune {
+	mut out := []rune{}
+	for r in raw.runes() {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		out << r
+		if out.len >= max_vtype_len {
+			break
+		}
+	}
+	return out
+}
+
+// Virtual typing only runs on HTTPS or loopback HTTP when require_https is on;
+// non-web schemes (file://, search://, data:, javascript:, about:) are always refused.
+fn virtual_type_url_allowed(url string, require_https bool) bool {
+	u := url.trim_space().to_lower()
+	if u.starts_with('https://') {
+		return true
+	}
+	if u.starts_with('http://') {
+		if !require_https {
+			return true
+		}
+		rest := u.all_after('http://')
+		h := rest.split_any('/?#')[0]
+		return h == 'localhost' || h.starts_with('localhost:') || h == '127.0.0.1'
+			|| h.starts_with('127.0.0.1:') || h == '[::1]' || h.starts_with('[::1]:')
+	}
+	return false
+}
+
+fn virtual_type_wipe() {
+	for i := 0; i < app.vtype.chars.len; i++ {
+		app.vtype.chars[i] = 0
+	}
+	app.vtype = VirtualTypeSession{}
+}
+
+fn virtual_type_cancel(notify bool) {
+	had := app.vtype.serial != 0
+	virtual_type_wipe()
+	if notify && had {
+		show_note('Virtual typing cancelled')
+	}
+}
+
+fn virtual_type_start(id u64, url string, secret string, user string, mode string, clear_clip bool) {
+	t := tab(id) or { return }
+	if t.agent_owned {
+		show_note('Virtual typing is disabled on agent-controlled tabs')
+		return
+	}
+	if !virtual_type_url_allowed(url, app.settings.vault_require_https) {
+		show_note('Virtual typing is blocked on insecure http pages')
+		return
+	}
+	chars := sanitize_virtual_type(secret)
+	if chars.len == 0 {
+		if mode == 'clipboard' {
+			show_note('Clipboard is empty')
+		}
+		return
+	}
+	origin := page_origin(url)
+	if origin == '' {
+		return
+	}
+	virtual_type_cancel(false)
+	app.vtype_seq++
+	serial := app.vtype_seq
+	tok := rand.uuid_v4()
+	app.vtype = VirtualTypeSession{
+		serial:          serial
+		tab:             id
+		origin:          origin
+		token:           tok
+		ready:           false
+		clear_clipboard: clear_clip
+		chars:           chars
+		index:           0
+	}
+	if keeper() != 'extension' {
+		forms_js(id, url, 'window.__searchPrepareVType && window.__searchPrepareVType(${json2.encode(tok)}, ${json2.encode(user)}, ${json2.encode(mode)})')
+		C.g_timeout_add(3000, on_vtype_timeout, voidptr(serial))
+	} else {
+		// Extension mode has no forms.js: read-only activeElement check, secret never touches JS.
+		v := view_of(id)
+		if v == unsafe { nil } {
+			virtual_type_cancel(false)
+			show_note('Click a password or text field first')
+			return
+		}
+		check_js := "(function(){var el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;}if(!el)return '0';if(el.tagName==='IFRAME'||el.isContentEditable||el.tagName==='TEXTAREA')return '1';if(el.tagName==='INPUT'&&!el.disabled&&!el.readOnly)return '1';return '0';})()"
+		C.webkit_web_view_evaluate_javascript(v, cs(only_at(url, check_js)), -1, unsafe { nil },
+			unsafe { nil }, unsafe { nil }, voidptr(on_vtype_ext_check), voidptr(serial))
+	}
+}
+
+fn on_vtype_ext_check(v voidptr, res voidptr, data voidptr) {
+	serial := u64(data)
+	if app.vtype.serial != serial {
+		return
+	}
+	mut err := &C.GError(unsafe { nil })
+	val := C.webkit_web_view_evaluate_javascript_finish(v, res, &err)
+	if err != unsafe { nil } {
+		C.g_error_free(err)
+	}
+	ok := val != unsafe { nil } && vstr(C.jsc_value_to_string(val)) == '1'
+	if !ok {
+		virtual_type_cancel(false)
+		show_note('Click a password or text field first')
+		return
+	}
+	vtype_begin_ticking(serial)
+}
+
+fn on_vtype_timeout(data voidptr) int {
+	serial := u64(data)
+	if app.vtype.serial == serial && !app.vtype.ready {
+		virtual_type_cancel(false)
+		show_note('Click a password or text field first')
+	}
+	return 0
+}
+
+fn vtype_begin_ticking(serial u64) {
+	if app.vtype.serial != serial {
+		return
+	}
+	app.vtype.ready = true
+	v := view_of(app.vtype.tab)
+	if v != unsafe { nil } {
+		C.gtk_widget_grab_focus(v)
+	}
+	show_note('Typing securely…')
+	C.g_timeout_add(20, on_vtype_tick, voidptr(serial))
+}
+
+fn on_vtype_tick(data voidptr) int {
+	serial := u64(data)
+	if app.vtype.serial != serial {
+		return 0
+	}
+	if app.vtype.index >= app.vtype.chars.len {
+		virtual_type_cancel(false)
+		return 0
+	}
+	t_id := app.vtype.tab
+	t := tab(t_id) or {
+		virtual_type_cancel(true)
+		return 0
+	}
+	overlay_open := visible(app.field) || visible(app.panel) || visible(app.passkey_card)
+	if C.gtk_window_is_active(app.window) == 0 || active_id() != t_id || overlay_open
+		|| t.agent_owned || page_origin(t.loaded) != app.vtype.origin {
+		virtual_type_cancel(true)
+		return 0
+	}
+	ch := app.vtype.chars[app.vtype.index]
+	app.vtype.chars[app.vtype.index] = 0
+	app.vtype.index++
+	v := view_of(t_id)
+	if v == unsafe { nil } || C.search_vtype_char(v, u32(ch)) == 0 {
+		virtual_type_cancel(true)
+		return 0
+	}
+	if app.vtype.index >= app.vtype.chars.len {
+		clear_clip := app.vtype.clear_clipboard
+		virtual_type_wipe()
+		if clear_clip && app.clip_pass != '' {
+			if take(C.gtk_clipboard_wait_for_text(clipboard())) == app.clip_pass {
+				C.gtk_clipboard_set_text(clipboard(), c'', -1)
+			}
+			app.clip_pass = ''
+		}
+		show_note('Typed securely')
+		return 0
+	}
+	C.g_timeout_add(14, on_vtype_tick, voidptr(serial))
+	return 0
+}
+
+fn virtual_type_clipboard(id u64) {
+	raw := C.gtk_clipboard_wait_for_text(clipboard())
+	if raw == unsafe { nil } {
+		show_note('Clipboard is empty')
+		return
+	}
+	text := take(raw)
+	if text == '' {
+		show_note('Clipboard is empty')
+		return
+	}
+	t := tab(id) or { return }
+	clear_clip := app.clip_pass != '' && text == app.clip_pass
+	virtual_type_start(id, t.url, text, '', 'clipboard', clear_clip)
+}
+
 fn pw_door_update() {
 	if app.pw_door == unsafe { nil } {
 		return
@@ -753,6 +961,82 @@ fn vault_message(id u64, text string) {
 	auto := m.auto
 	prefer := vault_prefer_user(id, h)
 	match m.kind {
+		'vtype_clip' {
+			virtual_type_clipboard(id)
+		}
+		'vtype_ready' {
+			if app.vtype.serial == 0 || app.vtype.tab != id || app.vtype.token != m.token
+				|| app.vtype.origin != page_origin(url) {
+				return
+			}
+			if !m.ok {
+				virtual_type_cancel(false)
+				show_note('Click a password or text field first')
+				return
+			}
+			vtype_begin_ticking(app.vtype.serial)
+		}
+		'vtype' {
+			if m.user != '' {
+				app.vault_last_user[id.str()] = '${h}\t${m.user}'
+			}
+			if k == 'browser' {
+				pass := lookup_password(h, m.user) or { return }
+				virtual_type_start(id, url, pass, m.user, 'pass', false)
+				return
+			}
+			items := app.vault_items[id.str()] or { return }
+			user := m.user
+			item := items.filter(it.user == user)[0] or { return }
+			if !item.uris.any(same_site(h, it)) {
+				return
+			}
+			mut args := ['get', item.id]
+			if k == 'bitwarden' {
+				args << url
+			}
+			app_do(args, '', 20, fn [id, url, user] (out string, fail string) {
+				if fail != '' {
+					say_fail(fail)
+					return
+				}
+				if on_page(id, url) {
+					virtual_type_start(id, url, out.all_before('\n').trim_right('\r'), user, 'pass', false)
+				}
+			})
+		}
+		'vtype_totp' {
+			if k == 'browser' {
+				if !core_available() {
+					return
+				}
+				items := app.vault_items[id.str()] or { return }
+				item := items.filter(it.has_totp && (it.user == m.user || m.user == ''))[0] or { return }
+				sec := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_get', 'id': item.id, 'url': url}))) or { return }
+				code := jstr(jat(sec, 'totp'))
+				if code != '' && on_page(id, url) {
+					virtual_type_start(id, url, code, m.user, 'totp', false)
+				}
+				return
+			}
+			items := app.vault_items[id.str()] or { return }
+			user := m.user
+			item := items.filter(it.user == user || user == '')[0] or { return }
+			if !item.uris.any(same_site(h, it)) {
+				return
+			}
+			args := if k == 'bitwarden' { ['totp', item.id, url] } else { ['code', item.id] }
+			app_do(args, '', 20, fn [id, url, user] (out string, fail string) {
+				if fail != '' {
+					say_fail(fail)
+					return
+				}
+				code := out.all_before('\n').trim_right('\r').trim_space()
+				if code != '' && on_page(id, url) {
+					virtual_type_start(id, url, code, user, 'totp', false)
+				}
+			})
+		}
 		'generate' {
 			if !core_available() {
 				return

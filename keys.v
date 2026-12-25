@@ -42,6 +42,8 @@ fn press(ev &C.GdkEventKey) bool {
 		split_view()
 	} else if ctrl && alt && ch == `l` {
 		open_panel('passwords')
+	} else if ctrl && alt && ch == `v` {
+		virtual_type_clipboard(id)
 	} else if ctrl && alt && ch == `r` {
 		if has_view {
 			C.webkit_web_view_reload_bypass_cache(v)
@@ -118,6 +120,10 @@ fn press(ev &C.GdkEventKey) bool {
 
 // Escape: the topmost thing over the page goes away; false when there was none.
 fn escape() bool {
+	if app.vtype.serial != 0 {
+		virtual_type_cancel(true)
+		return true
+	}
 	if visible(app.field) {
 		field_close()
 	} else if visible(app.panel) {

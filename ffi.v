@@ -416,6 +416,10 @@ fn C.webkit_download_get_estimated_progress(d voidptr) f64
 fn C.webkit_download_get_request(d voidptr) voidptr
 fn C.webkit_download_get_response(d voidptr) voidptr
 fn C.webkit_uri_response_get_status_code(r voidptr) u32
+fn C.webkit_hit_test_result_context_is_editable(hit voidptr) int
+fn C.search_vtype_char(webview voidptr, ch u32) int
+fn C.search_context_add_vtype(menu voidptr, label &char, cb voidptr, data voidptr)
+fn C.gtk_clipboard_wait_for_text(c voidptr) &char
 
 // libsecret and search.h
 fn C.secret_password_free(p &char)

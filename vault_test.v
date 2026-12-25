@@ -79,3 +79,23 @@ fn test_your_own_server_is_a_choice_of_its_own_and_must_be_secure() {
 		assert !bw_server_ok(no), no
 	}
 }
+
+fn test_virtual_type_sanitizer_and_url_policy() {
+	clean := sanitize_virtual_type('ab\ncd\r\tef\x00gh\x7f!').string()
+	assert clean == 'abcdefgh!'
+	long := 'a'.repeat(max_vtype_len + 100)
+	assert sanitize_virtual_type(long).len == max_vtype_len
+
+	assert virtual_type_url_allowed('https://bank.example/login', true)
+	assert virtual_type_url_allowed('http://localhost:8080/login', true)
+	assert virtual_type_url_allowed('http://127.0.0.1:3000/', true)
+	assert virtual_type_url_allowed('http://[::1]:5173/auth', true)
+	assert !virtual_type_url_allowed('http://example.com/login', true)
+	assert virtual_type_url_allowed('http://example.com/login', false)
+	assert !virtual_type_url_allowed('file:///etc/passwd', false)
+	assert !virtual_type_url_allowed('search://passwords', false)
+	assert !virtual_type_url_allowed('data:text/html,hi', false)
+	assert !virtual_type_url_allowed('javascript:alert(1)', false)
+	assert !virtual_type_url_allowed('about:blank', false)
+	assert !virtual_type_url_allowed('', false)
+}

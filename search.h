@@ -368,3 +368,81 @@ static void search_flow_class_init(SearchFlowClass *k) {
 }
 static void search_flow_init(SearchFlow *f) {}
 static GtkWidget *search_flow_new(void) { return g_object_new(search_flow_get_type(), NULL); }
+
+/* Secure in-memory virtual keyboard: delivers one Unicode character straight to `webview`
+   as a GDK key press/release pair (no OS-global injection, GDK_CURRENT_TIME, zeroed before free). */
+static inline int search_vtype_char(GtkWidget *webview, guint32 unicode) {
+	if (!webview || unicode < 0x20 || unicode == 0x7f)
+		return 0;
+	if (!gtk_widget_get_realized(webview) || !gtk_widget_get_mapped(webview))
+		return 0;
+	GdkWindow *w = gtk_widget_get_window(webview);
+	if (!w)
+		return 0;
+	GdkDisplay *d = gdk_window_get_display(w);
+	if (!d)
+		return 0;
+	GdkSeat *seat = gdk_display_get_default_seat(d);
+	GdkDevice *dev = seat ? gdk_seat_get_keyboard(seat) : NULL;
+	if (!dev)
+		return 0;
+	GdkKeymap *km = gdk_keymap_get_for_display(d);
+	guint keyval = gdk_unicode_to_keyval(unicode);
+	GdkKeymapKey *keys = NULL;
+	gint n = 0;
+	guint16 keycode = 0;
+	guint8 group = 0;
+	guint state = 0;
+	if (km && gdk_keymap_get_entries_for_keyval(km, keyval, &keys, &n) && n > 0) {
+		int best = 0;
+		for (int i = 1; i < n; i++) {
+			int bg = keys[best].group == 0 ? 0 : 1;
+			int ig = keys[i].group == 0 ? 0 : 1;
+			if (ig < bg || (ig == bg && keys[i].level < keys[best].level))
+				best = i;
+		}
+		keycode = (guint16)keys[best].keycode;
+		group = (guint8)keys[best].group;
+		if (keys[best].level == 1)
+			state = GDK_SHIFT_MASK;
+	}
+	if (keys)
+		g_free(keys);
+	char utf8[8] = { 0 };
+	int len = g_unichar_to_utf8((gunichar)unicode, utf8);
+	if (len <= 0)
+		return 0;
+	for (int up = 0; up < 2; up++) {
+		GdkEvent *e = search_event(up ? GDK_KEY_RELEASE : GDK_KEY_PRESS, w, dev);
+		e->key.time = GDK_CURRENT_TIME;
+		e->key.state = state;
+		e->key.keyval = keyval;
+		e->key.hardware_keycode = keycode;
+		e->key.group = group;
+		e->key.is_modifier = 0;
+		e->key.length = len;
+		e->key.string = g_strndup(utf8, (gsize)len);
+		gtk_widget_event(webview, e);
+		if (e->key.string) {
+			volatile unsigned char *p = (volatile unsigned char *)e->key.string;
+			for (int i = 0; i < len; i++)
+				p[i] = 0;
+		}
+		gdk_event_free(e);
+	}
+	volatile unsigned char *u = (volatile unsigned char *)utf8;
+	for (int i = 0; i < (int)sizeof(utf8); i++)
+		u[i] = 0;
+	return 1;
+}
+
+/* Appends a separator + "Type from clipboard (virtual keyboard)" item to a WebKit context menu. */
+static inline void search_context_add_vtype(WebKitContextMenu *menu, const char *label, GCallback cb, gpointer data) {
+	if (!menu || !label)
+		return;
+	GSimpleAction *act = g_simple_action_new("virtual-type", NULL);
+	g_signal_connect(act, "activate", cb, data);
+	webkit_context_menu_append(menu, webkit_context_menu_item_new_separator());
+	webkit_context_menu_append(menu, webkit_context_menu_item_new_from_gaction(G_ACTION(act), label, NULL));
+	g_object_unref(act);
+}

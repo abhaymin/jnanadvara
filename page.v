@@ -139,6 +139,7 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	connect(v, 'focus-in-event', on_view_focus, ptr(id))
 	// A press on the page puts away what floats over it (an extension's popup), as in Chrome.
 	connect(v, 'button-press-event', on_view_press, unsafe { nil })
+	connect(v, 'context-menu', on_view_context_menu, ptr(id))
 	connect(v, 'enter-fullscreen', on_enter_fullscreen, unsafe { nil })
 	connect(v, 'leave-fullscreen', on_leave_fullscreen, unsafe { nil })
 	return v
@@ -189,6 +190,17 @@ fn on_view_close(_ voidptr, data voidptr) {
 	} else {
 		close_tab(num(data))
 	}
+}
+
+fn on_view_context_menu(_ voidptr, menu voidptr, _ voidptr, hit voidptr, data voidptr) int {
+	if hit != unsafe { nil } && C.webkit_hit_test_result_context_is_editable(hit) != 0 {
+		C.search_context_add_vtype(menu, cs(tr('Type from clipboard (virtual keyboard)')), voidptr(on_vtype_menu), data)
+	}
+	return 0
+}
+
+fn on_vtype_menu(_ voidptr, _ voidptr, data voidptr) {
+	virtual_type_clipboard(num(data))
 }
 
 fn on_enter_fullscreen(_ voidptr, _ voidptr) int {
@@ -259,6 +271,9 @@ fn on_load_changed(v voidptr, event int, data voidptr) {
 	id := num(data)
 	h := host(vstr(C.webkit_web_view_get_uri(v)))
 	if event == C.WEBKIT_LOAD_STARTED {
+		if app.vtype.serial != 0 && app.vtype.tab == id {
+			virtual_type_cancel(true)
+		}
 		mut t := tab(id) or { return }
 		t.read = 0
 		reading_paint()
@@ -267,7 +282,11 @@ fn on_load_changed(v voidptr, event int, data voidptr) {
 		tune(v, h)
 		if event == C.WEBKIT_LOAD_COMMITTED {
 			mut t := tab(id) or { return }
-			t.loaded = vstr(C.webkit_web_view_get_uri(v)).clone()
+			loaded := vstr(C.webkit_web_view_get_uri(v)).clone()
+			if app.vtype.serial != 0 && app.vtype.tab == id && page_origin(loaded) != app.vtype.origin {
+				virtual_type_cancel(true)
+			}
+			t.loaded = loaded
 			passkey_gone(id)
 			moved_on(id)
 		}
