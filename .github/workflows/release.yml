@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # not -latest: a program built on a newer system does not start on an older one
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install dependencies
@@ -59,6 +59,14 @@ jobs:
           cp -r jnanadvara install.sh jnanadvara.desktop icons README.md LICENSE "$stage/"
           tar -czf "$out" "$stage"
           sha256sum "$out" > "${out}.sha256"
+      - name: Refuse a build that needs a newer system than Ubuntu 24.04
+        run: |
+          need=$(objdump -T jnanadvara-*/jnanadvara jnanadvara-*/libantarjala_core.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "needs $need"; [ "$(printf '%s\n' "$need" GLIBC_2.39 | sort -V | tail -1)" = GLIBC_2.39 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux
+          path: "*-linux-x86_64.tar.gz*"
       - name: Upload release assets
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
