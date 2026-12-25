@@ -13,7 +13,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -38,13 +38,22 @@ jobs:
           if [ -z "$tag" ] || [ "$tag" = "main" ]; then tag="dev"; fi
           out="jnanadvara-${tag}-linux-x86_64.tar.gz"
           stage="jnanadvara-${tag}-linux-x86_64"
-          mkdir -p "$stage"
-          cp -r jnanadvara install.sh jnanadvara.desktop icons README.md "$stage/"
+          mkdir -p "$stage" core
+          # Bitwarden, passkeys and made-up passwords come from Antarjāla's core, taken from its release of the same
+          # version (a run by hand takes the latest). Release Antarjāla first.
+          from=https://github.com/abhaymin/antarjala/releases
+          case "$tag" in v*) from="$from/download/$tag";; *) from="$from/latest/download";; esac
+          (cd core
+           curl --fail --location --retry 3 --remote-name-all "$from/antarjala-linux-x86_64.tar.gz" "$from/antarjala-linux-x86_64.tar.gz.sha256"
+           sha256sum --check antarjala-linux-x86_64.tar.gz.sha256
+           tar -xzf antarjala-linux-x86_64.tar.gz)
+          cp core/antarjala-linux-x86_64/libantarjala_core.so "$stage/"
+          cp -r jnanadvara install.sh jnanadvara.desktop icons README.md LICENSE "$stage/"
           tar -czf "$out" "$stage"
           sha256sum "$out" > "${out}.sha256"
       - name: Upload release assets
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           files: |
             jnanadvara-*-linux-x86_64.tar.gz

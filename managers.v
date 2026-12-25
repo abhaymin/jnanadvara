@@ -749,6 +749,11 @@ fn on_pw_pending_edit(_ voidptr, _ voidptr) {
 	if p.pass == '' {
 		return
 	}
+	// An existing login is opened whole, or saving it would empty what isn't shown here.
+	if p.existing_id != '' && keeper() == 'bitwarden' {
+		pw_edit(PwItem{id: p.existing_id, host: p.host, user: p.user}, p.pass)
+		return
+	}
 	pw_form(PwItem{
 		id:   p.existing_id
 		host: p.host
@@ -1294,15 +1299,24 @@ fn on_pw_edit(_ voidptr, _ voidptr) {
 		})
 		return
 	}
-	core_do(json2.encode({'op': 'vault_entry', 'id': it.id}), fn [it] (out string, fail string) {
+	pw_edit(it, '')
+}
+
+// A Bitwarden login as it is now, in the form; `pass` is a new password to put in it.
+fn pw_edit(it PwItem, pass string) {
+	core_do(json2.encode({'op': 'vault_entry', 'id': it.id}), fn [it, pass] (out string, fail string) {
 		all := pw_said(out, fail) or { return }
 		mut was := map[string]string{}
 		for part, key in {'name': 'name', 'site': 'url', 'user': 'user', 'pass': 'pass', 'totp': 'totp', 'notes': 'notes'} {
 			was[part] = jstr(all[key] or { json2.null })
 		}
+		if pass != '' {
+			was['pass'] = pass
+		}
 		pw_form(PwItem{
 			...it
-			url: was['site']
+			url:      was['site']
+			favorite: jbool(all['favorite'] or { json2.null }) or { it.favorite }
 		}, was)
 	})
 }

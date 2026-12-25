@@ -125,6 +125,9 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		}
 		if s.passwords == 'browser' {
 			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
+			if core_available() {
+				out << SettingEntry{'passwords', 'Security', 'Ask for the master password for passkeys', 'Off, your yes on the card is enough', 'passkey_password', false}
+			}
 		}
 		out << SettingEntry{'passwords', 'Security', 'Auto-lock vault', 'Locks your passwords automatically after you step away', 'vault_lock_minutes', true}
 		out << SettingEntry{'passwords', 'Security', 'Clipboard auto-clear', 'Clears a copied password from the clipboard after a short time', 'vault_clipboard_seconds', false}
@@ -153,8 +156,6 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 			own := !keeper_apps.any(it[0] == s.password_app)
 			what := match s.password_app {
 				'rbw' { 'Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window' }
-				'1password' { 'Through the 1Password CLI (op). Sign in with op signin first' }
-				'keepassxc' { 'Through keepassxc-cli using KEEPASSXC_DB or ~/Passwords.kdbx' }
 				'pass' { "The standard Unix password manager, in browserpass's layout: site/user" }
 				else { "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes" }
 			}

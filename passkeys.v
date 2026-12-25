@@ -204,6 +204,7 @@ fn passkey_do(req string, then fn (m json2.Any)) {
 
 // Finds out what to put to the person, and shows it.
 fn passkey_look() {
+	own_vault_open(true)
 	passkey_do(passkey_req(app.passkey, 'passkey_ask', ''), fn (m json2.Any) {
 		mut a := app.passkey
 		if jstr(jat(m, 'text')) == '' {

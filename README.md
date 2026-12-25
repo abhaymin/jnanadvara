@@ -26,7 +26,7 @@ Add Jñānadvāra to your MCP client config:
 {
   "mcpServers": {
     "jnanadvara": {
-      "command": "/home/abhaym/.local/bin/jnanadvara",
+      "command": "jnanadvara",
       "args": ["--mcp"]
     }
   }
@@ -34,6 +34,16 @@ Add Jñānadvāra to your MCP client config:
 ```
 
 Private tabs, `search://`, `chrome-extension://`, `file://`, and `javascript:` URLs are blocked from agents. Password and payment fields are excluded from snapshots and actions.
+
+## Install a download
+
+Take `jnanadvara-<version>-linux-x86_64.tar.gz` from [Releases](https://github.com/abhaymin/jnanadvara/releases/latest). It needs a 64-bit Linux from 2024 or later (Ubuntu 24.04, Debian 13, Fedora 40) with WebKitGTK 4.1 and GTK 3.
+
+```bash
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64 libsecret-1-0
+tar -xzf jnanadvara-*-linux-x86_64.tar.gz
+./jnanadvara-*-linux-x86_64/install.sh
+```
 
 ## Build & test
 

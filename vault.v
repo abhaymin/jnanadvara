@@ -6,6 +6,8 @@ module main
 import json2
 import os
 import rand
+import crypto.rand as crand
+import encoding.base64
 import time
 
 fn keep_password(h string, user string, pass string) bool {
@@ -102,6 +104,26 @@ fn core_load() bool {
 
 fn core_available() bool {
 	return core_load()
+}
+
+// Opens the browser's own vault, where its passkeys are, with the key the system's keyring has for it.
+// `create`: a first key is made, but never for a vault that is there already and only can't be read.
+fn own_vault_open(create bool) {
+	m := json2.decode[json2.Any](core_call('{"op":"vault_status","keeper":"browser"}')) or { return }
+	if keeper() == 'bitwarden' || jbool(jat(m, 'has_master')) or { false } {
+		return
+	}
+	mut key := lookup_password('vault', 'device key') or { '' }
+	if key == '' {
+		if !create || jbool(jat(m, 'has_file')) or { true } {
+			return
+		}
+		key = base64.encode(crand.bytes(64) or { return })
+		if C.search_keep(c'vault', c'device key', c'Jñānadvāra: the key of its own vault, for passkeys', cs(key)) == 0 {
+			return
+		}
+	}
+	core_call(json2.encode({'op': 'vault_unlock', 'keeper': 'self', 'device_key': key}))
 }
 
 fn core_call(req string) string {
@@ -369,11 +391,10 @@ fn on_bw_logout(_ voidptr, _ voidptr) {
 	}
 }
 
-// The adapters that come with the browser: name, what Settings calls it.
-const keeper_apps = [['rbw', 'Bitwarden'], ['1password', '1Password'], ['keepassxc', 'KeePassXC'], ['pass', 'pass']]
+// The adapters that come with the browser: name, what Settings calls it. 1Password's and KeePassXC's wait
+// in shared/keepers until they have been run against the real programs.
+const keeper_apps = [['rbw', 'Bitwarden'], ['pass', 'pass']]
 const keeper_rbw = $embed_file('shared/keepers/rbw.sh').to_string()
-const keeper_1password = $embed_file('shared/keepers/1password.sh').to_string()
-const keeper_keepassxc = $embed_file('shared/keepers/keepassxc.sh').to_string()
 const keeper_pass = $embed_file('shared/keepers/pass.sh').to_string()
 
 // What Settings and the offers call the chosen app.
@@ -395,8 +416,6 @@ fn app_name() string {
 fn adapter() ?string {
 	src := match app.settings.password_app {
 		'rbw' { keeper_rbw }
-		'1password' { keeper_1password }
-		'keepassxc' { keeper_keepassxc }
 		'pass' { keeper_pass }
 		else { '' }
 	}
@@ -1132,12 +1151,15 @@ fn vault_message(id u64, text string) {
 				})
 			}
 		}
-		'sent' {
+		'sent', 'typed' {
 			if !t.private {
 				if m.user != '' {
 					app.vault_last_user[id.str()] = '${h}\t${m.user}'
 				}
-				app.vault_pending = Pending{id, h, m.user, m.pass}
+				// Only one that was sent is offered when the page moves on.
+				if m.kind == 'sent' {
+					app.vault_pending = Pending{id, h, m.user, m.pass}
+				}
 				is_upd := if k == 'browser' {
 					if _ := lookup_password(h, m.user) { true } else { false }
 				} else {
@@ -1171,6 +1193,7 @@ fn vault_message(id u64, text string) {
 					if !core_available() {
 						return
 					}
+					own_vault_open(false)
 					res := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_list', 'url': url}))) or { return }
 					if jbool(jat(res, 'locked')) or { false } {
 						if !auto || prefer != '' {
