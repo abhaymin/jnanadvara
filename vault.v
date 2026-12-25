@@ -38,6 +38,8 @@ struct FormSaid {
 	kind string
 	user string
 	pass string
+	mode string
+	auto bool
 }
 
 // ---- who keeps the passwords (SPEC.md › Password managers) ----
@@ -306,15 +308,16 @@ fn bw_ask(args []string, input string) string {
 	}
 	return json2.encode(match at(0) {
 		'list' { BwAsk{ op: 'vault_list', url: at(1) } }
-		'get' { BwAsk{ op: 'vault_get', id: at(1), url: at(2) } }
+		'get', 'totp' { BwAsk{ op: 'vault_get', id: at(1), url: at(2) } }
 		else { BwAsk{ op: 'vault_save', url: at(1), name: host(at(1)), user: at(2), id: at(3), pass: input } }
 	})
 }
 
 struct BwItem {
-	id   string
-	user string
-	uris []string
+	id       string
+	user     string
+	uris     []string
+	has_totp bool
 }
 
 // The core's answer, as an adapter gives it: what it says, or why not.
@@ -329,8 +332,16 @@ fn bw_answer(args []string, out string) (string, string) {
 	}
 	return match args[0] {
 		// The core has matched them to this page already, by each sign-in's own rule.
-		'list' { json2.encode(jarr(jat(all, 'items')).map(BwItem{jstr(jat(it, 'id')), jstr(jat(it, 'user')), [args[1]]})), '' }
+		'list' {
+			json2.encode(jarr(jat(all, 'items')).map(BwItem{
+				id:       jstr(jat(it, 'id'))
+				user:     jstr(jat(it, 'user'))
+				uris:     [args[1]]
+				has_totp: jbool(jat(it, 'has_totp')) or { false }
+			})), ''
+		}
 		'get' { jstr(jat(all, 'pass')), '' }
+		'totp' { jstr(jat(all, 'totp')), '' }
 		else { '', '' }
 	}
 }
@@ -397,9 +408,10 @@ fn adapter() ?string {
 
 // One sign-in as an app lists it: never its password.
 struct Item {
-	id   string
-	user string
-	uris []string
+	id       string
+	user     string
+	uris     []string
+	has_totp bool
 }
 
 // Runs an adapter: arguments as they are (never through a shell), a secret only on stdin.
@@ -543,7 +555,12 @@ fn app_list(url string, then fn (items []Item, fail string)) {
 		}
 		mut items := []Item{}
 		for a in jarr(all) {
-			item := Item{jstr(jat(a, 'id')), jstr(jat(a, 'user')), jstrings(jat(a, 'uris'))}
+			item := Item{
+				id:       jstr(jat(a, 'id'))
+				user:     jstr(jat(a, 'user'))
+				uris:     jstrings(jat(a, 'uris'))
+				has_totp: jbool(jat(a, 'has_totp')) or { false }
+			}
 			if item.uris.any(same_site(h, it)) {
 				items << item
 			}
@@ -597,14 +614,29 @@ fn forms_js(id u64, url string, js string) {
 	}
 }
 
-// The menu under a sign-in field: the accounts, or a way to unlock the app.
-fn show_accounts(id u64, url string, users []string, locked string) {
+// The menu under a sign-in or 2FA field: the accounts, or a way to unlock the app.
+fn show_accounts(id u64, url string, users []string, locked string, mode string, prefer string) {
 	l := if locked == '' { 'null' } else { json2.encode(locked) }
-	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l})')
+	m := if mode == 'totp' { 'totp' } else { 'pass' }
+	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l}, ${json2.encode(m)}, ${json2.encode(prefer)})')
 }
 
 fn fill_form(id u64, url string, user string, pass string) {
 	forms_js(id, url, 'window.__searchFill && window.__searchFill(${json2.encode(user)}, ${json2.encode(pass)})')
+}
+
+fn fill_totp(id u64, url string, code string) {
+	forms_js(id, url, 'window.__searchFillTotp && window.__searchFillTotp(${json2.encode(code)})')
+}
+
+fn vault_prefer_user(id u64, h string) string {
+	saved := app.vault_last_user[id.str()] or { return '' }
+	if !saved.contains('\t') {
+		return ''
+	}
+	sh := saved.all_before('\t')
+	su := saved.all_after('\t')
+	return if same_site(h, 'https://${sh}/') { su } else { '' }
 }
 
 // What the page's sign-in script says.
@@ -621,25 +653,65 @@ fn vault_message(id u64, text string) {
 		return
 	}
 	url := t.url
+	mode := if m.mode == 'totp' { 'totp' } else { 'pass' }
+	auto := m.auto
+	prefer := vault_prefer_user(id, h)
 	match m.kind {
 		'sent' {
 			if !t.private {
+				if m.user != '' {
+					app.vault_last_user[id.str()] = '${h}\t${m.user}'
+				}
 				app.vault_pending = Pending{id, h, m.user, m.pass}
 			}
 		}
 		'focus' {
 			if k == 'browser' {
-				show_accounts(id, url, load_accounts().filter(it.host == h).map(it.user), '')
+				if mode == 'totp' {
+					if !core_available() {
+						return
+					}
+					res := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_list', 'url': url}))) or { return }
+					if jbool(jat(res, 'locked')) or { false } {
+						if !auto || prefer != '' {
+							show_accounts(id, url, []string{}, 'Vault', mode, prefer)
+						}
+						return
+					}
+					mut items := []Item{}
+					mut users := []string{}
+					for a in jarr(jat(res, 'items')) {
+						if jbool(jat(a, 'has_totp')) or { false } {
+							u := jstr(jat(a, 'user'))
+							items << Item{id: jstr(jat(a, 'id')), user: u, uris: [url], has_totp: true}
+							users << u
+						}
+					}
+					app.vault_items[id.str()] = items
+					show_accounts(id, url, users, '', mode, prefer)
+					return
+				}
+				show_accounts(id, url, load_accounts().filter(it.host == h).map(it.user), '', mode, prefer)
 				return
 			}
-			app_list(url, fn [id, url] (items []Item, fail string) {
+			if k == 'app' && mode == 'totp' && auto && prefer == '' {
+				return
+			}
+			app_list(url, fn [id, url, k, mode, auto, prefer] (items []Item, fail string) {
 				match fail {
 					'' {
-						app.vault_items[id.str()] = items
-						show_accounts(id, url, items.map(it.user), '')
+						filtered := if mode == 'totp' && k == 'bitwarden' {
+							items.filter(it.has_totp)
+						} else {
+							items
+						}
+						app.vault_items[id.str()] = filtered
+						show_accounts(id, url, filtered.map(it.user), '', mode, prefer)
 					}
 					'locked' {
-						show_accounts(id, url, []string{}, app_name())
+						if mode != 'totp' || !auto || prefer != '' {
+							show_accounts(id, url, []string{}, app_name(), mode, prefer)
+						}
 					}
 					else {
 						say_fail(fail)
@@ -648,6 +720,9 @@ fn vault_message(id u64, text string) {
 			})
 		}
 		'fill' {
+			if m.user != '' {
+				app.vault_last_user[id.str()] = '${h}\t${m.user}'
+			}
 			if k == 'browser' {
 				pass := lookup_password(h, m.user) or { return }
 				fill_form(id, url, m.user, pass)
@@ -675,17 +750,49 @@ fn vault_message(id u64, text string) {
 				}
 			})
 		}
+		'fill_totp' {
+			if k == 'browser' {
+				if !core_available() {
+					return
+				}
+				items := app.vault_items[id.str()] or { return }
+				item := items.filter(it.has_totp && (it.user == m.user || m.user == ''))[0] or { return }
+				sec := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_get', 'id': item.id, 'url': url}))) or { return }
+				code := jstr(jat(sec, 'totp'))
+				if code != '' && on_page(id, url) {
+					fill_totp(id, url, code)
+				}
+				return
+			}
+			items := app.vault_items[id.str()] or { return }
+			user := m.user
+			item := items.filter(it.user == user || user == '')[0] or { return }
+			if !item.uris.any(same_site(h, it)) {
+				return
+			}
+			mut args := if k == 'bitwarden' { ['totp', item.id, url] } else { ['code', item.id] }
+			app_do(args, '', 20, fn [id, url] (out string, fail string) {
+				if fail != '' {
+					say_fail(fail)
+					return
+				}
+				code := out.all_before('\n').trim_right('\r').trim_space()
+				if code != '' && on_page(id, url) {
+					fill_totp(id, url, code)
+				}
+			})
+		}
 		'unlock' {
 			if k == 'app' {
-				app_do(['unlock'], '', 300, fn [id] (_ string, fail string) {
+				app_do(['unlock'], '', 300, fn [id, mode] (_ string, fail string) {
 					// Unlocked in the app's own prompt: list again for the field still open.
 					if fail == '' {
-						vault_message(id, '{"kind":"focus"}')
+						vault_message(id, '{"kind":"focus","mode":"${mode}"}')
 					} else {
 						say_fail(fail)
 					}
 				})
-			} else if k == 'bitwarden' {
+			} else if k == 'bitwarden' || k == 'browser' {
 				open_settings()
 				show_section('passwords')
 			}

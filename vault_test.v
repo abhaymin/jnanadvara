@@ -53,10 +53,14 @@ fn test_an_adapter_answers_through_its_exit_code_and_gets_secrets_on_stdin() {
 
 fn test_the_signed_in_vault_answers_as_an_adapter_does() {
 	url := 'https://example.com/login'
-	out, fail := bw_answer(['list', url], '{"locked":false,"items":[{"id":"1","user":"al","url":"https://other.example/"}]}')
-	assert fail == '' && out == '[{"id":"1","user":"al","uris":["https://example.com/login"]}]'
-	pass, _ := bw_answer(['get', '1', url], '{"user":"al","pass":"p\\"1"}')
+	out, fail := bw_answer(['list', url], '{"locked":false,"items":[{"id":"1","user":"al","url":"https://other.example/","has_totp":true}]}')
+	assert fail == '' && out == '[{"id":"1","user":"al","uris":["https://example.com/login"],"has_totp":true}]'
+	pass, _ := bw_answer(['get', '1', url], '{"user":"al","pass":"p\\"1","totp":"482910"}')
 	assert pass == 'p"1'
+	code, _ := bw_answer(['totp', '1', url], '{"user":"al","pass":"p\\"1","totp":"482910"}')
+	assert code == '482910'
+	asked_totp := json2.decode[BwAsk](bw_ask(['totp', '1', url], ''))!
+	assert asked_totp.op == 'vault_get' && asked_totp.id == '1' && asked_totp.url == url
 	_, locked := bw_answer(['get', '1', url], '{"locked":true}')
 	assert locked == 'locked'
 	_, shut := bw_answer(['save', url, 'al'], '{"error":"Bitwarden vault is locked"}')

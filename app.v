@@ -174,6 +174,7 @@ mut:
 	passkey_code_url string
 	jobs            []&Job // password-manager calls under way
 	vault_items     map[string][]Item // what a password manager's app listed for each tab's site
+	vault_last_user map[string]string // tab_id -> "host\tuser" used on step 1 for 2FA prioritization
 	bw_factors      []int  // the two-factor ways the Bitwarden server takes, while it waits for a code
 	bw_pass         string // the master password while it does, forgotten once signed in or refused
 	bw_busy         bool
