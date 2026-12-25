@@ -81,6 +81,17 @@ mut:
 	// Set only from Settings: it is a command the browser runs.
 	password_app            string = 'rbw'
 	password_saving         string = 'save'
+	gen_mode                string = 'password'
+	gen_length              int    = 20
+	gen_upper               bool   = true
+	gen_lower               bool   = true
+	gen_digits              bool   = true
+	gen_symbols             bool   = true
+	gen_avoid_ambiguous     bool   = true
+	gen_words               int    = 6
+	gen_separator           string = '-'
+	gen_capitalize          bool
+	gen_include_number      bool
 	vault_lock_minutes      u32    = 15
 	vault_biometric         bool   = true
 	vault_clipboard_seconds u32    = 30

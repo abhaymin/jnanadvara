@@ -371,6 +371,11 @@ fn passwords_page() {
 	add := page_button('Add login', 'plus', 'pw-add', on_pw_add)
 	C.gtk_widget_set_valign(add, C.GTK_ALIGN_START)
 	pack(head, add, false, 0)
+	if core_available() {
+		gen := page_button('Generate', 'key', 'pw-gen-toggle', on_pw_gen_toggle)
+		C.gtk_widget_set_valign(gen, C.GTK_ALIGN_START)
+		pack(head, gen, false, 0)
+	}
 	pack(app.pw.pane, head, false, 0)
 	app.pw.find = C.gtk_entry_new()
 	pack(app.pw.pane, find_box(app.pw.find, 'Search passwords', 'pw-find'), false, 0)
@@ -672,6 +677,12 @@ fn passwords_fill() {
 
 fn pw_card() {
 	clear(app.pw.card)
+	if app.vault_save.pass != '' {
+		pack(app.pw.card, pw_pending_card(), false, 0)
+	}
+	if app.pw_gen_open && core_available() {
+		pack(app.pw.card, pw_generator_card(), false, 0)
+	}
 	ask := fn () voidptr {
 		return page_button('Open password settings', 'settings', 'pw-unlock', on_pw_settings)
 	}
@@ -704,6 +715,200 @@ fn pw_card() {
 		pw_card_of(it)
 	}
 	C.gtk_widget_show_all(app.pw.card)
+}
+
+fn pw_pending_card() voidptr {
+	p := app.vault_save
+	box := vbox(8)
+	add_class(box, 'setbox')
+	head := label(tr('Pending password'))
+	add_class(head, 'settitle')
+	pack(box, head, false, 0)
+	who := if p.user == '' { tr('this sign-in') } else { p.user }
+	site := p.host.trim_string_left('www.')
+	sub := wrapped('${site} · ${who}', 'setdesc', 48)
+	C.gtk_label_set_xalign(sub, 0)
+	pack(box, sub, false, 0)
+	acts := hbox(6)
+	verb := if p.is_update { 'Update' } else { 'Save' }
+	save_btn := page_button(verb, 'check', 'pw-pending-save', on_pw_pending_save)
+	add_class(save_btn, 'primary')
+	pack(acts, save_btn, false, 0)
+	pack(acts, page_button('Edit', 'pen', 'pw-pending-edit', on_pw_pending_edit), false, 0)
+	pack(acts, page_button('Close', 'close', 'pw-pending-dismiss', on_pw_pending_dismiss), false, 0)
+	pack(box, acts, false, 0)
+	return box
+}
+
+fn on_pw_pending_save(_ voidptr, _ voidptr) {
+	commit_pending_save()
+}
+
+fn on_pw_pending_edit(_ voidptr, _ voidptr) {
+	p := app.vault_save
+	if p.pass == '' {
+		return
+	}
+	pw_form(PwItem{
+		id:   p.existing_id
+		host: p.host
+		url:  p.url
+		user: p.user
+	}, {
+		'name': p.host.trim_string_left('www.')
+		'site': p.url
+		'user': p.user
+		'pass': p.pass
+	})
+}
+
+fn on_pw_pending_dismiss(_ voidptr, _ voidptr) {
+	clear_pending_save()
+}
+
+fn on_pw_gen_toggle(_ voidptr, _ voidptr) {
+	app.pw_gen_open = !app.pw_gen_open
+	if app.pw_gen_open && app.pw_gen_preview == '' {
+		pw_gen_refresh()
+	}
+	passwords_soon()
+}
+
+fn pw_gen_chip(text string, on bool, part string, val string, cb fn (voidptr, voidptr)) voidptr {
+	b := C.gtk_button_new_with_label(cs(tr(text)))
+	add_class(b, 'pick')
+	set_class(b, 'on', on)
+	pointer(b)
+	set_str(b, c'val', val)
+	part_name(b, part)
+	connect(b, 'clicked', cb, unsafe { nil })
+	return b
+}
+
+fn pw_generator_card() voidptr {
+	s := app.settings
+	is_phrase := s.gen_mode == 'passphrase'
+	box := vbox(8)
+	add_class(box, 'setbox')
+	head := hbox(6)
+	pack(head, pw_gen_chip('Password', !is_phrase, 'gen-mode-pass', 'password', on_gen_mode), false, 0)
+	pack(head, pw_gen_chip('Passphrase', is_phrase, 'gen-mode-phrase', 'passphrase', on_gen_mode), false, 0)
+	bits := label(if app.pw_gen_bits > 0 { '~${app.pw_gen_bits} bits' } else { '' })
+	add_class(bits, 'setdesc')
+	C.gtk_box_pack_end(head, bits, 0, 0, 0)
+	pack(box, head, false, 0)
+	preview := wrapped(app.pw_gen_preview, 'settitle', 44)
+	C.gtk_label_set_xalign(preview, 0)
+	C.gtk_label_set_selectable(preview, 1)
+	part_name(preview, 'gen-preview')
+	pack(box, preview, false, 0)
+	opts := flow()
+	if is_phrase {
+		for w in ['4', '5', '6', '8'] {
+			C.gtk_container_add(opts, pw_gen_chip(w, s.gen_words.str() == w, 'gen-words-${w}', w, on_gen_words))
+		}
+		for sep in [['-', '-'], ['.', '.'], ['_', '_'], [' ', 'Space']] {
+			C.gtk_container_add(opts, pw_gen_chip(sep[1], s.gen_separator == sep[0], 'gen-sep-${sep[1]}', sep[0], on_gen_sep))
+		}
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_capitalize { 'A–z ✓' } else { 'A–z' }, s.gen_capitalize, 'gen-cap', 'cap', on_gen_toggle))
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_include_number { '0–9 ✓' } else { '0–9' }, s.gen_include_number, 'gen-num', 'num', on_gen_toggle))
+	} else {
+		for ln in ['12', '16', '20', '24', '32'] {
+			C.gtk_container_add(opts, pw_gen_chip(ln, s.gen_length.str() == ln, 'gen-len-${ln}', ln, on_gen_len))
+		}
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_upper { 'A–Z ✓' } else { 'A–Z' }, s.gen_upper, 'gen-upper', 'upper', on_gen_toggle))
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_lower { 'a–z ✓' } else { 'a–z' }, s.gen_lower, 'gen-lower', 'lower', on_gen_toggle))
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_digits { '0–9 ✓' } else { '0–9' }, s.gen_digits, 'gen-digits', 'digits', on_gen_toggle))
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_symbols { '!@# ✓' } else { '!@#' }, s.gen_symbols, 'gen-sym', 'sym', on_gen_toggle))
+		C.gtk_container_add(opts, pw_gen_chip(if s.gen_avoid_ambiguous { 'Clear ✓' } else { 'Clear' }, s.gen_avoid_ambiguous, 'gen-amb', 'amb', on_gen_toggle))
+	}
+	pack(box, opts, false, 0)
+	acts := hbox(6)
+	pack(acts, page_button('Regenerate', 'reload', 'gen-regen', on_gen_regen), false, 0)
+	pack(acts, page_button('Copy', 'copy', 'gen-copy', on_gen_copy), false, 0)
+	use_btn := page_button('Use', 'check', 'gen-use', on_gen_use)
+	add_class(use_btn, 'primary')
+	pack(acts, use_btn, false, 0)
+	pack(box, acts, false, 0)
+	return box
+}
+
+fn on_gen_mode(b voidptr, _ voidptr) {
+	app.settings.gen_mode = get_str(b, c'val')
+	pw_gen_refresh()
+	save_soon()
+	passwords_soon()
+}
+
+fn on_gen_words(b voidptr, _ voidptr) {
+	n := get_str(b, c'val').int()
+	if n > 0 {
+		app.settings.gen_words = n
+	}
+	pw_gen_refresh()
+	save_soon()
+	passwords_soon()
+}
+
+fn on_gen_sep(b voidptr, _ voidptr) {
+	app.settings.gen_separator = get_str(b, c'val')
+	pw_gen_refresh()
+	save_soon()
+	passwords_soon()
+}
+
+fn on_gen_len(b voidptr, _ voidptr) {
+	n := get_str(b, c'val').int()
+	if n > 0 {
+		app.settings.gen_length = n
+	}
+	pw_gen_refresh()
+	save_soon()
+	passwords_soon()
+}
+
+fn on_gen_toggle(b voidptr, _ voidptr) {
+	match get_str(b, c'val') {
+		'cap' { app.settings.gen_capitalize = !app.settings.gen_capitalize }
+		'num' { app.settings.gen_include_number = !app.settings.gen_include_number }
+		'upper' { app.settings.gen_upper = !app.settings.gen_upper }
+		'lower' { app.settings.gen_lower = !app.settings.gen_lower }
+		'digits' { app.settings.gen_digits = !app.settings.gen_digits }
+		'sym' { app.settings.gen_symbols = !app.settings.gen_symbols }
+		'amb' { app.settings.gen_avoid_ambiguous = !app.settings.gen_avoid_ambiguous }
+		else {}
+	}
+	pw_gen_refresh()
+	save_soon()
+	passwords_soon()
+}
+
+fn on_gen_regen(_ voidptr, _ voidptr) {
+	pw_gen_refresh()
+	passwords_soon()
+}
+
+fn on_gen_copy(_ voidptr, _ voidptr) {
+	if app.pw_gen_preview != '' {
+		copy_secret(app.pw_gen_preview)
+	}
+}
+
+fn on_gen_use(_ voidptr, _ voidptr) {
+	if app.pw_gen_preview == '' {
+		pw_gen_refresh()
+	}
+	made := app.pw_gen_preview
+	if made == '' {
+		return
+	}
+	if app.pw.boxes.len > 0 {
+		e := app.pw.boxes['pass'] or { return }
+		C.gtk_entry_set_text(e, cs(made))
+		C.gtk_entry_set_visibility(e, 1)
+	} else {
+		pw_form(PwItem{}, {'pass': made})
+	}
 }
 
 fn pw_name(it PwItem) string {
@@ -1197,7 +1402,7 @@ fn on_pw_show(b voidptr, _ voidptr) {
 }
 
 fn on_pw_generate(_ voidptr, _ voidptr) {
-	made := generated('{"op":"vault_generate"}')
+	made := generated(generated_req())
 	e := app.pw.boxes['pass'] or { return }
 	if made != '' {
 		C.gtk_entry_set_text(e, cs(made))
@@ -1326,6 +1531,14 @@ fn on_pw_save(_ voidptr, _ voidptr) {
 }
 
 fn pw_saved(id string) {
+	if app.vault_save.pass != '' {
+		h := host(pw_typed('site'))
+		u := pw_typed('user').trim_space()
+		if (h != '' && h == app.vault_save.host && u == app.vault_save.user)
+			|| (app.vault_save.existing_id != '' && app.vault_save.existing_id == app.pw.editing.id) {
+			clear_pending_save()
+		}
+	}
 	pw_form_close()
 	// The card shows it, once the list has it.
 	app.pw.chosen, app.pw.notes_of = id, ''

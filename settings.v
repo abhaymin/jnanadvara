@@ -153,6 +153,8 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 			own := !keeper_apps.any(it[0] == s.password_app)
 			what := match s.password_app {
 				'rbw' { 'Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window' }
+				'1password' { 'Through the 1Password CLI (op). Sign in with op signin first' }
+				'keepassxc' { 'Through keepassxc-cli using KEEPASSXC_DB or ~/Passwords.kdbx' }
 				'pass' { "The standard Unix password manager, in browserpass's layout: site/user" }
 				else { "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes" }
 			}

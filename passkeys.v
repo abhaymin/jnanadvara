@@ -141,7 +141,7 @@ fn passkey_message(id u64, text string) {
 		options: jat(m, 'options')
 	}
 	// Only a page in front asks, and not while another's is being answered.
-	if !in_front(id) || keeper() != 'bitwarden' || (app.passkey != unsafe { nil } && app.passkey.busy) {
+	if !in_front(id) || keeper() == 'extension' || (app.passkey != unsafe { nil } && app.passkey.busy) {
 		passkey_refuse(a, 'NotAllowedError')
 		return
 	}
@@ -230,6 +230,14 @@ fn on_passkey_no(_ voidptr, _ voidptr) {
 	passkey_decline()
 }
 
+fn on_passkey_ext(_ voidptr, _ voidptr) {
+	a := app.passkey
+	if a != unsafe { nil } {
+		passkey_reply(a, '{"fallback":true}')
+		passkey_end()
+	}
+}
+
 fn on_passkey_yes(b voidptr, _ voidptr) {
 	mut a := app.passkey
 	if a == unsafe { nil } || a.busy {
@@ -240,14 +248,16 @@ fn on_passkey_yes(b voidptr, _ voidptr) {
 		typed := entry_text(e).clone()
 		C.gtk_entry_set_text(e, c'')
 		a.say = tr('Checking…')
+		target_keeper := if keeper() == 'bitwarden' { 'bitwarden' } else { 'self' }
 		passkey_do(json2.encode({
 			'op':       'vault_unlock'
-			'keeper':   'bitwarden'
+			'keeper':   target_keeper
 			'password': typed
-		}), fn (m json2.Any) {
+		}), fn [target_keeper] (m json2.Any) {
 			mut a := app.passkey
 			why := jstr(jat(m, 'error'))
-			a.say = if why == '' { '' } else { 'Bitwarden: ${why}' }
+			keeper_label := if target_keeper == 'bitwarden' { 'Bitwarden' } else { 'Vault' }
+			a.say = if why == '' { '' } else { '${keeper_label}: ${why}' }
 			if why == '' {
 				passkey_opened()
 				passkey_look()
@@ -257,11 +267,12 @@ fn on_passkey_yes(b voidptr, _ voidptr) {
 	}
 	passkey_do(passkey_req(a, 'passkey_answer', get_str(b, c'choice')), fn (m json2.Any) {
 		a := app.passkey
+		keeper_label := if keeper() == 'bitwarden' { 'Bitwarden' } else { 'Vault' }
 		if jat(m, 'ok') is map[string]json2.Any {
 			passkey_reply(a, m.json_str())
 			passkey_end()
 			if a.kind == 'create' {
-				show_note(fill('Saved to {name}', {'name': 'Bitwarden'}))
+				show_note(fill('Saved to {name}', {'name': keeper_label}))
 			}
 			return
 		}
@@ -273,7 +284,7 @@ fn on_passkey_yes(b voidptr, _ voidptr) {
 		name := jstr(jat(jat(m, 'error'), 'name'))
 		passkey_refuse(a, if name == '' { 'NotAllowedError' } else { name })
 		passkey_end()
-		show_note('Bitwarden: ${why}')
+		show_note('${keeper_label}: ${why}')
 	})
 }
 
@@ -321,6 +332,10 @@ fn on_passkey_draw(_ voidptr) int {
 	} else {
 		pack(card, row, false, 0)
 	}
+	ext_btn := C.gtk_button_new_with_label(cs(tr('Use external')))
+	part_name(ext_btn, 'button Use external')
+	connect(ext_btn, 'clicked', on_passkey_ext, unsafe { nil })
+	pack(if a.choices.len > 1 { card } else { row }, ext_btn, false, 0)
 	says_no := if a.choices.len == 0 { 'Close' } else { 'Not now' }
 	no := C.gtk_button_new_with_label(cs(tr(says_no)))
 	part_name(no, 'button ${says_no}')

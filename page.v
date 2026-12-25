@@ -327,7 +327,7 @@ fn add_scripts(ucm voidptr) {
 	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, agent_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	// WebKitGTK has no passkeys: the page gets ours, before its own scripts.
-	if keeper() == 'bitwarden' {
+	if keeper() != 'extension' {
 		user_script(ucm, passkeys_js, false, true, [], [], false)
 	}
 	// The sign-in script, top frame only, in a world of its own; none when an extension keeps passwords.

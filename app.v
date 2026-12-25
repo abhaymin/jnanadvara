@@ -74,6 +74,17 @@ struct Pending {
 	pass string
 }
 
+// Persistent non-intrusive pending password save/update indicator that survives navigation.
+struct PendingSave {
+	tab         u64
+	host        string
+	url         string
+	user        string
+	pass        string
+	is_update   bool
+	existing_id string
+}
+
 @[heap]
 struct App {
 mut:
@@ -166,6 +177,11 @@ mut:
 	note_serial     uint
 	offering        bool
 	vault_pending   Pending
+	vault_save      PendingSave
+	pw_door         voidptr
+	pw_gen_open     bool
+	pw_gen_preview  string
+	pw_gen_bits     int
 	offer_do        fn () = unsafe { nil } // what the offer's button does
 	passkey         &PasskeyAsk = unsafe { nil } // a page waiting for a passkey
 	passkey_card    voidptr
@@ -415,6 +431,7 @@ fn build() {
 	C.gtk_widget_set_no_show_all(ai_door, 1)
 	C.gtk_box_pack_end(foot, ai_door, 0, 0, 0)
 	pw_door := icon_button('key', 15, 'door')
+	app.pw_door = pw_door
 	says(pw_door, 'tooltip-text', 'Passwords')
 	part_name(pw_door, 'pw-door')
 	C.gtk_box_pack_end(foot, pw_door, 0, 0, 0)
@@ -1050,6 +1067,8 @@ box.helm { margin-left: 6px; }
 button.door.helm { min-width: 24px; min-height: 24px; }
 button.door.helm:hover { color: @ink; }
 button.door.pinned { background-color: @wash; color: @ink; }
+button.door.has-pending { color: #16697A; }
+button.door.has-pending:hover { color: #16697A; }
 button.door.expand { min-width: 36px; min-height: 28px; margin: 2px 0 8px 0; border-radius: 8px; }
 button.door.expand:hover { color: @ink; }
 .edge-pill { min-width: 3px; min-height: 36px; border-radius: 99px; background-color: alpha(@muted, 0.30); }
@@ -2539,6 +2558,20 @@ fn show_note(text string) {
 	show_offer(text, '')
 	app.note_serial++
 	C.g_timeout_add(1800, on_note_done, voidptr(app.note_serial))
+}
+
+// A non-blocking offer that fades on its own after `ms` milliseconds.
+fn show_offer_for(text string, yes string, ms u32) {
+	show_offer(text, yes)
+	app.note_serial++
+	C.g_timeout_add(ms, on_offer_fade, voidptr(app.note_serial))
+}
+
+fn on_offer_fade(serial voidptr) int {
+	if uint(serial) == app.note_serial {
+		hide_offer()
+	}
+	return 0
 }
 
 fn on_note_done(serial voidptr) int {

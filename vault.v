@@ -367,8 +367,10 @@ fn on_bw_logout(_ voidptr, _ voidptr) {
 }
 
 // The adapters that come with the browser: name, what Settings calls it.
-const keeper_apps = [['rbw', 'Bitwarden'], ['pass', 'pass']]
+const keeper_apps = [['rbw', 'Bitwarden'], ['1password', '1Password'], ['keepassxc', 'KeePassXC'], ['pass', 'pass']]
 const keeper_rbw = $embed_file('shared/keepers/rbw.sh').to_string()
+const keeper_1password = $embed_file('shared/keepers/1password.sh').to_string()
+const keeper_keepassxc = $embed_file('shared/keepers/keepassxc.sh').to_string()
 const keeper_pass = $embed_file('shared/keepers/pass.sh').to_string()
 
 // What Settings and the offers call the chosen app.
@@ -390,6 +392,8 @@ fn app_name() string {
 fn adapter() ?string {
 	src := match app.settings.password_app {
 		'rbw' { keeper_rbw }
+		'1password' { keeper_1password }
+		'keepassxc' { keeper_keepassxc }
 		'pass' { keeper_pass }
 		else { '' }
 	}
@@ -614,10 +618,10 @@ fn forms_js(id u64, url string, js string) {
 	}
 }
 
-// The menu under a sign-in or 2FA field: the accounts, or a way to unlock the app.
+// The menu under a sign-in, new-password, or 2FA field: the accounts, or a way to unlock the app.
 fn show_accounts(id u64, url string, users []string, locked string, mode string, prefer string) {
 	l := if locked == '' { 'null' } else { json2.encode(locked) }
-	m := if mode == 'totp' { 'totp' } else { 'pass' }
+	m := if mode in ['totp', 'new_pass'] { mode } else { 'pass' }
 	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l}, ${json2.encode(m)}, ${json2.encode(prefer)})')
 }
 
@@ -627,6 +631,98 @@ fn fill_form(id u64, url string, user string, pass string) {
 
 fn fill_totp(id u64, url string, code string) {
 	forms_js(id, url, 'window.__searchFillTotp && window.__searchFillTotp(${json2.encode(code)})')
+}
+
+fn fill_generated(id u64, url string, pass string) {
+	forms_js(id, url, 'window.__searchFillGenerated && window.__searchFillGenerated(${json2.encode(pass)})')
+}
+
+fn pw_door_update() {
+	if app.pw_door == unsafe { nil } {
+		return
+	}
+	has := app.vault_save.pass != ''
+	set_class(app.pw_door, 'has-pending', has)
+	says(app.pw_door, 'tooltip-text', if has { 'Pending password' } else { 'Passwords' })
+}
+
+fn set_pending_save(p PendingSave) {
+	app.vault_save = p
+	pw_door_update()
+	if app.pw.page != unsafe { nil } {
+		passwords_soon()
+	}
+}
+
+fn clear_pending_save() {
+	app.vault_save = PendingSave{}
+	pw_door_update()
+	if app.pw.page != unsafe { nil } {
+		passwords_soon()
+	}
+}
+
+fn generated_req() string {
+	s := app.settings
+	if s.gen_mode == 'passphrase' {
+		return json2.encode({
+			'op':             json2.Any('vault_generate')
+			'mode':           'passphrase'
+			'words':          s.gen_words
+			'separator':      s.gen_separator
+			'capitalize':     s.gen_capitalize
+			'include_number': s.gen_include_number
+		})
+	}
+	return json2.encode({
+		'op':              json2.Any('vault_generate')
+		'mode':            'password'
+		'length':          s.gen_length
+		'upper':           s.gen_upper
+		'lower':           s.gen_lower
+		'digits':          s.gen_digits
+		'symbols':         s.gen_symbols
+		'avoid_ambiguous': s.gen_avoid_ambiguous
+	})
+}
+
+fn pw_gen_refresh() {
+	ans := json2.decode[json2.Any](core_call(generated_req())) or { json2.null }
+	app.pw_gen_preview = jstr(jat(ans, 'password'))
+	app.pw_gen_bits = jat(ans, 'bits').int()
+}
+
+fn commit_pending_save() {
+	p := app.vault_save
+	if p.pass == '' {
+		return
+	}
+	match keeper() {
+		'browser' {
+			ok := keep_password(p.host, p.user, p.pass)
+			if ok {
+				clear_pending_save()
+				show_note('Saved to your keyring')
+			} else {
+				show_note("The keyring didn't take it")
+			}
+		}
+		'app', 'bitwarden' {
+			mut args := ['save', p.url, p.user]
+			if p.existing_id != '' {
+				args << p.existing_id
+			}
+			app_do(args, p.pass, 60, fn (_ string, fail string) {
+				if fail == '' {
+					clear_pending_save()
+					show_note(fill('Saved to {name}', {'name': app_name()}))
+				} else {
+					say_fail(fail)
+				}
+			})
+		}
+		else {}
+	}
 }
 
 fn vault_prefer_user(id u64, h string) string {
@@ -653,19 +749,65 @@ fn vault_message(id u64, text string) {
 		return
 	}
 	url := t.url
-	mode := if m.mode == 'totp' { 'totp' } else { 'pass' }
+	mode := if m.mode in ['totp', 'new_pass'] { m.mode } else { 'pass' }
 	auto := m.auto
 	prefer := vault_prefer_user(id, h)
 	match m.kind {
+		'generate' {
+			if !core_available() {
+				return
+			}
+			made := generated(generated_req())
+			if made == '' {
+				return
+			}
+			fill_generated(id, url, made)
+			copy_secret(made)
+			if !t.private {
+				user := if m.user != '' { m.user } else { prefer }
+				set_pending_save(PendingSave{
+					tab:  id
+					host: h
+					url:  'https://${h}/'
+					user: user
+					pass: made
+				})
+			}
+		}
 		'sent' {
 			if !t.private {
 				if m.user != '' {
 					app.vault_last_user[id.str()] = '${h}\t${m.user}'
 				}
 				app.vault_pending = Pending{id, h, m.user, m.pass}
+				is_upd := if k == 'browser' {
+					if _ := lookup_password(h, m.user) { true } else { false }
+				} else {
+					(app.vault_items[id.str()] or { []Item{} }).any(it.user == m.user)
+				}
+				existing_id := if k != 'browser' {
+					((app.vault_items[id.str()] or { []Item{} }).filter(it.user == m.user)[0] or { Item{} }).id
+				} else {
+					''
+				}
+				set_pending_save(PendingSave{
+					tab:         id
+					host:        h
+					url:         'https://${h}/'
+					user:        m.user
+					pass:        m.pass
+					is_update:   is_upd
+					existing_id: existing_id
+				})
 			}
 		}
 		'focus' {
+			if mode == 'new_pass' {
+				if core_available() {
+					show_accounts(id, url, []string{}, '', 'new_pass', prefer)
+				}
+				return
+			}
 			if k == 'browser' {
 				if mode == 'totp' {
 					if !core_available() {
@@ -814,31 +956,76 @@ fn moved_on(id u64) {
 		'browser' {
 			if saved := lookup_password(p.host, p.user) {
 				if saved == p.pass {
+					if app.vault_save.tab == id && app.vault_save.host == p.host && app.vault_save.user == p.user {
+						clear_pending_save()
+					}
 					return
 				}
+				set_pending_save(PendingSave{
+					tab:       id
+					host:      p.host
+					url:       'https://${p.host}/'
+					user:      p.user
+					pass:      p.pass
+					is_update: true
+				})
+				show_offer_for(fill('Update the password for {who} on {site}?', {'who': who, 'site': site}), 'Update', 6000)
+			} else {
+				set_pending_save(PendingSave{
+					tab:  id
+					host: p.host
+					url:  'https://${p.host}/'
+					user: p.user
+					pass: p.pass
+				})
+				show_offer_for(fill('Save the password for {who} on {site}?', {'who': who, 'site': site}), 'Save', 6000)
 			}
-			show_offer(fill('Save the password for {who} on {site}?', {'who': who, 'site': site}), 'Save')
 			app.offer_do = fn [p] () {
 				ok := keep_password(p.host, p.user, p.pass)
+				if ok {
+					clear_pending_save()
+				}
 				show_note(if ok { 'Saved to your keyring' } else { "The keyring didn't take it" })
 			}
 		}
 		'app', 'bitwarden' {
 			url := 'https://${p.host}/'
-			app_list(url, fn [p, url, who, site] (items []Item, fail string) {
+			app_list(url, fn [p, id, url, who, site] (items []Item, fail string) {
 				if fail != '' {
 					return
 				}
 				same := items.filter(it.user == p.user)
 				if same.len == 0 {
+					set_pending_save(PendingSave{
+						tab:  id
+						host: p.host
+						url:  url
+						user: p.user
+						pass: p.pass
+					})
 					offer_to_app(p, url, '', fill('Save the password for {who} on {site} to {name}?', {'who': who, 'site': site, 'name': app_name()}))
 					return
 				}
 				// Already kept: offered only if the password changed.
 				item_id := same[0].id
-				app_do(['get', item_id], '', 20, fn [p, url, item_id, who, site] (out string, fail string) {
-					if fail == '' && out.all_before('\n').trim_right('\r') != p.pass {
-						offer_to_app(p, url, item_id, fill('Update the password for {who} on {site} in {name}?', {'who': who, 'site': site, 'name': app_name()}))
+				app_do(['get', item_id], '', 20, fn [p, id, url, item_id, who, site] (out string, fail string) {
+					if fail == '' {
+						if out.all_before('\n').trim_right('\r') == p.pass {
+							if app.vault_save.tab == id && app.vault_save.host == p.host && app.vault_save.user == p.user {
+								clear_pending_save()
+							}
+						} else {
+							set_pending_save(PendingSave{
+								tab:         id
+								host:        p.host
+								url:         url
+								user:        p.user
+								pass:        p.pass
+								is_update:   true
+								existing_id: item_id
+							})
+							offer_to_app(p, url, item_id, fill('Update the password for {who} on {site} in {name}?', {'who': who, 'site': site, 'name': app_name()}))
+						}
 					}
 				})
 			})
@@ -848,7 +1035,7 @@ fn moved_on(id u64) {
 }
 
 fn offer_to_app(p Pending, url string, item_id string, text string) {
-	show_offer(text, if item_id == '' { 'Save' } else { 'Update' })
+	show_offer_for(text, if item_id == '' { 'Save' } else { 'Update' }, 6000)
 	app.offer_do = fn [p, url, item_id] () {
 		mut args := ['save', url, p.user]
 		if item_id != '' {
@@ -856,6 +1043,7 @@ fn offer_to_app(p Pending, url string, item_id string, text string) {
 		}
 		app_do(args, p.pass, 60, fn (_ string, fail string) {
 			if fail == '' {
+				clear_pending_save()
 				show_note(fill('Saved to {name}', {'name': app_name()}))
 			} else {
 				say_fail(fail)
