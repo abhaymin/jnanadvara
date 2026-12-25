@@ -1,0 +1,29 @@
+# Maintainer: Abhay Menon <3757227+abhaymin@users.noreply.github.com>
+pkgname=jnanadvara-bin
+pkgver=0.4.1
+pkgrel=1
+pkgdesc="Small web browser with side tabs and split view"
+arch=(x86_64)
+url="https://abhaymenon.info/jnanadvara/"
+license=(MIT)
+depends=(webkit2gtk-4.1 gtk3 libsecret glib-networking)
+optdepends=('gnome-keyring: keeps passwords, where the desktop has no keyring of its own'
+            'gst-libav: more video formats'
+            'rbw: Bitwarden through rbw')
+provides=(jnanadvara)
+conflicts=(jnanadvara)
+options=(!strip !debug)
+source=("jnanadvara-$pkgver.tar.gz::https://github.com/abhaymin/jnanadvara/releases/download/v$pkgver/jnanadvara-v$pkgver-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd jnanadvara-v$pkgver-linux-x86_64
+  install -Dm755 jnanadvara "$pkgdir/usr/lib/jnanadvara/jnanadvara"   # it looks for its core beside itself
+  install -d "$pkgdir/usr/bin"; ln -s ../lib/jnanadvara/jnanadvara "$pkgdir/usr/bin/jnanadvara"
+  install -Dm755 libantarjala_core.so "$pkgdir/usr/lib/jnanadvara/libantarjala_core.so"
+  install -Dm644 jnanadvara.desktop "$pkgdir/usr/share/applications/jnanadvara.desktop"
+  for s in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "icons/jnanadvara-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x$s/apps/jnanadvara.png"
+  done
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

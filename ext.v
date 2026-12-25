@@ -12,7 +12,12 @@ import crypto.sha256
 import crypto.rand
 import compress.szip
 
-#flag -lcrypto
+// Releases carry OpenSSL's part themselves (-d own_crypto): systems have version 3 or 4, and a build fits only one.
+$if own_crypto ? {
+	#flag -l:libcrypto.a -Wl,--exclude-libs,ALL
+} $else {
+	#flag -lcrypto
+}
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 

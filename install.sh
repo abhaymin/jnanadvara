@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Jñānadvāra for this user: the binary, its menu entry and its icons.
-# Build first: PATH=/usr/bin:$PATH ~/v/v -cc gcc -o jnanadvara .
+# Build first: PATH=/usr/bin:$PATH ~/v/v -prod -cc gcc -o jnanadvara .
 set -e
 cd "$(dirname "$0")"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"

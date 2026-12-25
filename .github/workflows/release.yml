@@ -17,7 +17,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev pkg-config git gcc
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsecret-1-dev libssl-dev pkg-config git gcc
       # One V, the same as sync-v.yml: the newest one breaks the build on its own days.
       - name: Install V
         working-directory: ${{ runner.temp }}
@@ -31,7 +31,15 @@ jobs:
           PATH=/usr/bin:$PATH v -cc gcc test *_test.v
           PATH=/usr/bin:$PATH v -check -shared syncnative/native.v
       - name: Build binary
-        run: PATH=/usr/bin:$PATH v -cc gcc -o jnanadvara .
+        run: |
+          # -prod puts the styles, scripts and languages inside the program; without it they are read from this folder.
+          PATH=/usr/bin:$PATH v -prod -cc gcc -d own_crypto -o jnanadvara .
+          if readelf -d jnanadvara | grep libcrypto; then exit 1; fi
+      - name: Start it where this folder doesn't exist
+        run: |
+          mkdir "$RUNNER_TEMP/away" && mv jnanadvara "$RUNNER_TEMP/away/" && mv "$PWD" "$PWD.gone"
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | timeout 9 "$RUNNER_TEMP/away/jnanadvara" --mcp | grep '"name":"jnanadvara"' || bad=1
+          mv "$PWD.gone" "$PWD" && mv "$RUNNER_TEMP/away/jnanadvara" "$PWD/" && [ -z "${bad:-}" ]
       - name: Package tarball
         run: |
           tag="${GITHUB_REF_NAME}"
