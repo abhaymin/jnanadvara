@@ -14,7 +14,7 @@ provides=(jnanadvara)
 conflicts=(jnanadvara)
 options=(!strip !debug)
 source=("jnanadvara-$pkgver.tar.gz::https://github.com/abhaymin/jnanadvara/releases/download/v$pkgver/jnanadvara-v$pkgver-linux-x86_64.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')   # filled in by packages.yml; makepkg refuses this one
 
 package() {
   cd jnanadvara-v$pkgver-linux-x86_64

@@ -37,9 +37,9 @@ jobs:
           if readelf -d jnanadvara | grep libcrypto; then exit 1; fi
       - name: Start it where this folder doesn't exist
         run: |
-          mkdir "$RUNNER_TEMP/away" && mv jnanadvara "$RUNNER_TEMP/away/" && mv "$PWD" "$PWD.gone"
-          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | timeout 9 "$RUNNER_TEMP/away/jnanadvara" --mcp | grep '"name":"jnanadvara"' || bad=1
-          mv "$PWD.gone" "$PWD" && mv "$RUNNER_TEMP/away/jnanadvara" "$PWD/" && [ -z "${bad:-}" ]
+          here=$PWD; mkdir "$RUNNER_TEMP/away"; mv jnanadvara "$RUNNER_TEMP/away/"; cd "$RUNNER_TEMP/away"; mv "$here" "$here.gone"
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | timeout 9 ./jnanadvara --mcp | grep '"name":"jnanadvara"' || bad=1
+          mv "$here.gone" "$here"; mv jnanadvara "$here/"; [ -z "${bad:-}" ]
       - name: Package tarball
         run: |
           tag="${GITHUB_REF_NAME}"
