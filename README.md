@@ -52,7 +52,7 @@ Requires `v`, `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libsecret-1-dev`, `pkg-c
 ```bash
 PATH=/usr/bin:$PATH v -cc gcc test *_test.v
 PATH=/usr/bin:$PATH v -check -shared syncnative/native.v
-PATH=/usr/bin:$PATH v -cc gcc -o jnanadvara .
+PATH=/usr/bin:$PATH v -prod -cc gcc -o jnanadvara .
 ./install.sh
 ```
 

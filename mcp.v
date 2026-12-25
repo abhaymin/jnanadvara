@@ -14,7 +14,7 @@ import time
 import x.json2
 
 const mcp_protocol_version = '2024-11-05'
-const mcp_server_version = '0.4.0'
+const mcp_server_version = '0.4.1'
 const mcp_max_download_bytes = i64(50 * 1024 * 1024)
 const mcp_max_run_steps = 25
 const mcp_idle_tab_secs = u64(15 * 60)

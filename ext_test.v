@@ -37,10 +37,10 @@ fn test_zip_entries_stay_in_the_folder() {
 	assert entry_path('/x', 'C:/up') == none
 }
 
-// A real package, when one is lying about from a manual run (scratch, not shipped).
+// testdata/signed.crx holds one manifest, signed with a key made for it and thrown away.
 fn test_a_tampered_package_is_refused() {
-	crx := os.read_bytes(os.getenv('SEARCH_TEST_CRX')) or { return }
-	id := os.getenv('SEARCH_TEST_CRX_ID')
+	crx := os.read_bytes(os.join_path(@VMODROOT, 'testdata', 'signed.crx')) or { panic(err) }
+	id := 'kcmeloohgdgbfcjifnbipmpgbomicdhj'
 	into := os.join_path(os.temp_dir(), 'search-crx-${os.getpid()}')
 	unpack(id, crx, into) or { panic('the real package should hold up: ${err}') }
 	assert os.exists(os.join_path(into, 'manifest.json'))
