@@ -845,6 +845,77 @@ fn virtual_type_clipboard(id u64) {
 	virtual_type_start(id, t.url, text, '', 'clipboard', clear_clip)
 }
 
+// Inline password-field keyboard icon handler:
+// prefers non-empty clipboard; if empty, types the sole/preferred saved login directly from memory.
+fn virtual_type_icon(id u64, url string) {
+	raw := C.gtk_clipboard_wait_for_text(clipboard())
+	if raw != unsafe { nil } {
+		text := take(raw)
+		if sanitize_virtual_type(text).len > 0 {
+			clear_clip := app.clip_pass != '' && text == app.clip_pass
+			virtual_type_start(id, url, text, '', 'pass', clear_clip)
+			return
+		}
+	}
+	h := host(url)
+	prefer := vault_prefer_user(id, h)
+	k := keeper()
+	if k == 'browser' {
+		accs := load_accounts().filter(it.host == h)
+		mut picked := Account{}
+		if accs.len == 1 {
+			picked = accs[0]
+		} else if prefer != '' {
+			picked = accs.filter(it.user == prefer)[0] or { Account{} }
+		}
+		if picked.host != '' {
+			if pass := lookup_password(h, picked.user) {
+				virtual_type_start(id, url, pass, picked.user, 'pass', false)
+				return
+			}
+		}
+		if accs.len > 1 {
+			vault_message(id, '{"kind":"focus","mode":"pass"}')
+			return
+		}
+		show_note('Clipboard is empty')
+		return
+	}
+	if k in ['bitwarden', 'app'] {
+		items := app.vault_items[id.str()] or { []Item{} }
+		if items.len == 0 {
+			vault_message(id, '{"kind":"focus","mode":"pass"}')
+			return
+		}
+		mut picked := Item{}
+		if items.len == 1 {
+			picked = items[0]
+		} else if prefer != '' {
+			picked = items.filter(it.user == prefer)[0] or { Item{} }
+		}
+		if picked.id != '' && picked.uris.any(same_site(h, it)) {
+			user := picked.user
+			mut args := ['get', picked.id]
+			if k == 'bitwarden' {
+				args << url
+			}
+			app_do(args, '', 20, fn [id, url, user] (out string, fail string) {
+				if fail != '' {
+					say_fail(fail)
+					return
+				}
+				if on_page(id, url) {
+					virtual_type_start(id, url, out.all_before('\n').trim_right('\r'), user, 'pass', false)
+				}
+			})
+			return
+		}
+		vault_message(id, '{"kind":"focus","mode":"pass"}')
+		return
+	}
+	show_note('Clipboard is empty')
+}
+
 fn pw_door_update() {
 	if app.pw_door == unsafe { nil } {
 		return
@@ -963,6 +1034,9 @@ fn vault_message(id u64, text string) {
 	match m.kind {
 		'vtype_clip' {
 			virtual_type_clipboard(id)
+		}
+		'vtype_icon' {
+			virtual_type_icon(id, url)
 		}
 		'vtype_ready' {
 			if app.vtype.serial == 0 || app.vtype.tab != id || app.vtype.token != m.token
