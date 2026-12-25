@@ -78,6 +78,7 @@ fn C.read(fd int, buf voidptr, n u64) i64
 fn C.close(fd int) int
 fn C.gtk_label_get_text(l voidptr) &char
 fn C.gtk_entry_set_visibility(entry voidptr, visible int)
+fn C.gtk_entry_get_visibility(entry voidptr) int
 fn C.g_bytes_new(data voidptr, len uint) voidptr
 fn C.g_bytes_unref(b voidptr)
 fn C.g_error_free(e voidptr)
@@ -165,6 +166,8 @@ fn C.gtk_widget_hide(w voidptr)
 fn C.gtk_widget_show_all(w voidptr)
 fn C.gtk_widget_destroy(w voidptr)
 fn C.gtk_widget_get_visible(w voidptr) int
+fn C.gtk_widget_get_mapped(w voidptr) int
+fn C.gtk_widget_set_sensitive(w voidptr, on int)
 fn C.gtk_widget_set_visible(w voidptr, on int)
 fn C.gtk_widget_set_no_show_all(w voidptr, on int)
 fn C.gtk_widget_grab_focus(w voidptr)
@@ -219,6 +222,21 @@ fn C.gtk_label_set_width_chars(l voidptr, n int)
 fn C.gtk_label_set_max_width_chars(l voidptr, n int)
 fn C.gtk_label_set_line_wrap_mode(l voidptr, mode int)
 fn C.gtk_label_set_line_wrap(l voidptr, on int)
+fn C.gtk_label_set_justify(l voidptr, how int)
+fn C.gtk_label_set_mnemonic_widget(l voidptr, w voidptr)
+fn C.gtk_text_view_new() voidptr
+fn C.gtk_progress_bar_new() voidptr
+fn C.gtk_widget_set_hexpand(w voidptr, on int)
+fn C.gtk_progress_bar_set_fraction(b voidptr, part f64)
+fn C.gtk_list_box_set_header_func(l voidptr, func voidptr, data voidptr, gone voidptr)
+fn C.gtk_list_box_row_set_header(r voidptr, w voidptr)
+fn C.gtk_widget_child_focus(w voidptr, dir int) int
+fn C.g_type_name_from_instance(w voidptr) &char
+fn C.gtk_text_view_set_wrap_mode(t voidptr, mode int)
+fn C.gtk_text_view_set_accepts_tab(t voidptr, on int)
+fn C.gtk_text_view_get_buffer(t voidptr) voidptr
+fn C.g_object_get(w voidptr, prop &char, v voidptr, end voidptr)
+fn C.gtk_window_resize(w voidptr, width int, height int)
 fn C.gtk_image_new_from_pixbuf(p voidptr) voidptr
 fn C.gtk_entry_new() voidptr
 fn C.gtk_entry_get_text(e voidptr) &char
@@ -393,6 +411,7 @@ fn C.webkit_find_controller_search_previous(f voidptr)
 fn C.webkit_find_controller_search_finish(f voidptr)
 fn C.webkit_download_set_destination(d voidptr, uri &char)
 fn C.webkit_download_get_destination(d voidptr) &char
+fn C.webkit_download_cancel(d voidptr)
 fn C.webkit_download_get_estimated_progress(d voidptr) f64
 fn C.webkit_download_get_request(d voidptr) voidptr
 fn C.webkit_download_get_response(d voidptr) voidptr

@@ -1,4 +1,4 @@
-// The cards over the page: history, bookmarks, downloads, passwords, what is
+// The cards over the page: history, bookmarks, what is
 // hidden here. Also the settings themselves, find, split view and downloads.
 module main
 
@@ -54,15 +54,6 @@ fn on_list_search(e voidptr, _ voidptr) {
 fn on_list_row(_ voidptr, row voidptr, _ voidptr) {
 	match app.panel_open {
 		'history', 'bookmarks' { go_to(get_str(row, c'url')) }
-		'downloads' {
-			path := get_str(row, c'path')
-			if app.download_scans[path] !in ['Scanning', 'Detection reported'] && direct_download(path) && os.is_file(path) && !os.is_link(path)
-				&& app.downloads.any(it.done && it.path == path) {
-				launch(path)
-			} else {
-				show_note('Direct open blocked. Review this download in its folder.')
-			}
-		}
 		else {}
 	}
 }
@@ -71,9 +62,7 @@ fn fill_list(text string) {
 	match app.panel_open {
 		'history' { fill_history(text) }
 		'bookmarks' { fill_bookmarks(text) }
-		'downloads' { fill_downloads(text) }
 		'hidden' { fill_hidden(text) }
-		'passwords' { fill_passwords(text) }
 		else {}
 	}
 }
@@ -135,6 +124,10 @@ fn ago(at u64) string {
 }
 
 fn open_panel(which string) {
+	if which in ['downloads', 'passwords'] {
+		open_own('search://${which}')
+		return
+	}
 	if which == 'ai' && app.settings.ai_docked {
 		C.gtk_widget_hide(app.panel)
 		app.ai_dock_open = !app.ai_dock_open
@@ -163,8 +156,6 @@ fn open_panel(which string) {
 	match which {
 		'history' { history_panel() }
 		'bookmarks' { bookmarks_panel() }
-		'downloads' { downloads_panel() }
-		'passwords' { passwords_panel() }
 		'hidden' { hidden_panel() }
 		'ai' { ai_panel() }
 		else { return }
@@ -268,69 +259,12 @@ fn toggle_bookmark(id u64) {
 	show_note(if added { 'Bookmarked' } else { 'Bookmark removed' })
 }
 
-fn downloads_panel() {
-	panel_head('Downloads')
-	acts := hbox(6)
-	open_dir := icon_flat_button('Open folder', 'folder')
-	connect(open_dir, 'clicked', on_dl_open_folder, unsafe { nil })
-	pack(acts, open_dir, false, 0)
-	if app.downloads.any(it.done) {
-		clr := icon_flat_button('Clear completed', 'trash')
-		connect(clr, 'clicked', on_dl_clear_done, unsafe { nil })
-		pack(acts, clr, false, 0)
-	}
-	pack(app.panel, acts, false, 0)
-	panel_list('Search downloads')
-	if !app.downloads.any(it.done) {
-		return
-	}
-	clear_button := flat_button('Clear finished')
-	C.gtk_widget_set_halign(clear_button, C.GTK_ALIGN_START)
-	connect(clear_button, 'clicked', on_clear_finished_downloads, unsafe { nil })
-	pack(app.panel, clear_button, false, 0)
-}
-
-fn on_clear_finished_downloads(_ voidptr, _ voidptr) {
-	app.downloads = unfinished_downloads(app.downloads)
-	save_now()
-	close_panel()
-}
-
 fn on_dl_door(_ voidptr, _ voidptr) {
 	open_panel('downloads')
 }
 
 fn on_pw_door(_ voidptr, _ voidptr) {
 	open_panel('passwords')
-}
-
-fn on_dl_open_folder(_ voidptr, _ voidptr) {
-	dl := os.join_path(os.home_dir(), 'Downloads')
-	launch(dl)
-}
-
-fn on_dl_clear_done(_ voidptr, _ voidptr) {
-	app.downloads = app.downloads.filter(!it.done)
-	save_soon()
-	if app.panel_list != unsafe { nil } {
-		fill_list('')
-	}
-}
-
-fn on_dl_copy_link(b voidptr, _ voidptr) {
-	url := get_str(b, c'url')
-	if url == '' {
-		return
-	}
-	C.gtk_clipboard_set_text(clipboard(), cs(url), -1)
-	show_note(tr('Copied'))
-}
-
-fn on_dl_remove(b voidptr, _ voidptr) {
-	p := get_str(b, c'path')
-	app.downloads = app.downloads.filter(it.path != p)
-	save_soon()
-	C.gtk_widget_destroy(row_of(b))
 }
 
 fn icon_flat_button(text string, icon_name string) voidptr {
@@ -341,65 +275,6 @@ fn icon_flat_button(text string, icon_name string) voidptr {
 	pack(box, label(tr(text)), false, 0)
 	C.gtk_container_add(b, box)
 	return b
-}
-
-fn fill_downloads(text string) {
-	for d in app.downloads.reverse().filter(matches(text, it.path)) {
-		show := icon_flat_button('Show in Folder', 'folder')
-		r := C.gtk_list_box_row_new()
-		b := hbox(6)
-		pack(b, drawn(if d.done { 'check' } else { 'alert' }, 14), false, 0)
-		col := vbox(1)
-		t := label(os.file_name(d.path))
-		C.gtk_label_set_ellipsize(t, C.PANGO_ELLIPSIZE_END)
-		pack(col, t, false, 0)
-		status := if d.path in app.download_scans {
-			app.download_scans[d.path]
-		} else if !d.done {
-			tr('Stopped')
-		} else if !direct_download(d.path) {
-			'Review in folder'
-		} else {
-			tr('Done')
-		}
-		sub := label('${status} · ${host(d.url)}')
-		C.gtk_label_set_ellipsize(sub, C.PANGO_ELLIPSIZE_MIDDLE)
-		add_class(sub, 'sub')
-		pack(col, sub, false, 0)
-		pack(b, col, true, 0)
-		if d.done && os.is_file('/usr/bin/clamscan') {
-			scan := C.gtk_button_new_with_label(cs('Scan locally'))
-			set_str(scan, c'path', d.path)
-			connect(scan, 'clicked', on_local_scan, unsafe { nil })
-			pack(b, scan, false, 0)
-		}
-		if can_report(d.path) {
-			check := C.gtk_button_new_with_label(cs('Send SHA-256 to VirusTotal'))
-			set_str(check, c'path', d.path)
-			connect(check, 'clicked', on_report_download, unsafe { nil })
-			pack(b, check, false, 0)
-		}
-		if d.url != '' {
-			cp := icon_flat_button('Copy link', 'copy')
-			set_str(cp, c'url', d.url)
-			connect(cp, 'clicked', on_dl_copy_link, unsafe { nil })
-			pack(b, cp, false, 0)
-		}
-		pack(b, show, false, 0)
-		rm := icon_flat_button('Remove from list', 'trash')
-		set_str(rm, c'path', d.path)
-		connect(rm, 'clicked', on_dl_remove, unsafe { nil })
-		pack(b, rm, false, 0)
-		C.gtk_container_add(r, b)
-		C.gtk_container_add(app.panel_list, r)
-		set_str(r, c'path', d.path)
-		set_str(show, c'path', os.dir(d.path))
-		connect(show, 'clicked', on_show_folder, unsafe { nil })
-	}
-}
-
-fn on_show_folder(b voidptr, _ voidptr) {
-	launch(get_str(b, c'path'))
 }
 
 fn launch(path string) {
@@ -714,7 +589,7 @@ fn split_view() {
 	ids := s.tabs.filter(!it.pinned).map(it.id)
 	i := ids.index(here)
 	mut other := if i >= 0 && i + 1 < ids.len { ids[i + 1] } else { u64(0) }
-	if other == 0 || s.split_at(other) >= 0 || is_settings(other) {
+	if other == 0 || s.split_at(other) >= 0 || is_own(other) {
 		other = new_tab('', false, here)
 	}
 	merge_tabs(other, here)
@@ -727,7 +602,7 @@ fn merge_tabs(id u64, with u64) {
 		return
 	}
 	// Settings has no page to stand in a split.
-	if is_settings(id) || is_settings(with) {
+	if is_own(id) || is_own(with) {
 		show_note(tr("Settings can't be split"))
 		render()
 		return
@@ -987,19 +862,26 @@ fn inspect(id u64) {
 // ---- downloads ----
 
 fn on_download_started(context voidptr, d voidptr, _ voidptr) {
-	connect(d, 'decide-destination', on_decide_destination, unsafe { nil })
-	connect(d, 'received-data', on_received_data, unsafe { nil })
 	// Capture the originating context at start; the tab may close before completion.
 	private := context == app.private_context
+	connect(d, 'decide-destination', on_decide_destination, ptr(if private { u64(1) } else { u64(0) }))
+	connect(d, 'received-data', on_received_data, unsafe { nil })
 	connect(d, 'finished', on_download_finished, ptr(if private { u64(1) } else { u64(0) }))
 	connect(d, 'failed', on_download_failed, unsafe { nil })
 }
 
-fn on_decide_destination(d voidptr, suggested &char, _ voidptr) int {
-	mut dir := vstr(C.g_get_user_special_dir(C.G_USER_DIRECTORY_DOWNLOAD))
-	if dir == '' {
-		dir = os.home_dir()
-	}
+fn downloads_dir() string {
+	dir := vstr(C.g_get_user_special_dir(C.G_USER_DIRECTORY_DOWNLOAD))
+	return if dir == '' { os.home_dir() } else { dir }
+}
+
+fn download_url(d voidptr) string {
+	request := C.webkit_download_get_request(d)
+	return if request == unsafe { nil } { '' } else { vstr(C.webkit_uri_request_get_uri(request)) }
+}
+
+fn on_decide_destination(d voidptr, suggested &char, data voidptr) int {
+	dir := downloads_dir()
 	given := os.file_name(vstr(suggested))
 	name := if given == '' { 'download' } else { given }
 	ext := os.file_ext(name)
@@ -1009,6 +891,12 @@ fn on_decide_destination(d voidptr, suggested &char, _ voidptr) int {
 		path = os.join_path(dir, '${stem} (${n})${ext}')
 	}
 	C.webkit_download_set_destination(d, cs(local_uri(path)))
+	app.dl.coming << &Coming{
+		d:    d
+		path: path
+		url:  if num(data) != 0 { '' } else { download_url(d) }
+	}
+	downloads_soon()
 	pill_show(name)
 	return 1
 }
@@ -1026,22 +914,29 @@ fn destination_name(d voidptr) string {
 fn on_received_data(d voidptr, _ u64, _ voidptr) {
 	pct := C.webkit_download_get_estimated_progress(d) * 100
 	pill_show('${destination_name(d)} — ${pct:.0f}%')
+	if mut c := coming_of(d) {
+		c.part = int(pct)
+		dl_paint(c)
+	}
 }
 
 fn on_download_finished(d voidptr, data voidptr) {
 	private := num(data) != 0
 	path := download_path(d)
-	request := C.webkit_download_get_request(d)
-	url := if request == unsafe { nil } { '' } else { vstr(C.webkit_uri_request_get_uri(request)) }
 	response := C.webkit_download_get_response(d)
-	ok := response == unsafe { nil } || C.webkit_uri_response_get_status_code(response) < 400
+	// WebKit says finished after failed too.
+	failed := if c := coming_of(d) { c.failed } else { false }
+	ok := !failed && (response == unsafe { nil } || C.webkit_uri_response_get_status_code(response) < 400)
+	app.dl.coming = app.dl.coming.filter(it.d != d)
 	app.downloads << Download{
-		url:  if private { '' } else { url }
+		url:  if private { '' } else { download_url(d) }
 		path: path
 		done: ok
 		private: private
+		when: now()
 	}
 	save_soon()
+	downloads_soon()
 	pill_show(fill(if ok { 'Done: {name}' } else { 'Stopped: {name}' }, {'name': path.all_after_last('/')}))
 	C.g_timeout_add_seconds(4, on_pill_done, unsafe { nil })
 }
@@ -1051,7 +946,13 @@ fn on_pill_done(_ voidptr) int {
 	return 0
 }
 
-fn on_download_failed(_ voidptr, err &C.GError, _ voidptr) {
+fn on_download_failed(d voidptr, err &C.GError, _ voidptr) {
+	if mut c := coming_of(d) {
+		if c.failed {
+			return // cancelled in Downloads
+		}
+		c.failed = true
+	}
 	show_note(fill('Download stopped: {why}', {'why': vstr(err.message)}))
 	C.gtk_widget_hide(app.pill)
 }
@@ -1652,10 +1553,12 @@ fn on_local_scan(b voidptr, _ voidptr) {
 		return
 	}
 	app.download_scans[path] = 'Scanning'
+	downloads_soon()
 	show_note('Scanning with ClamAV')
 	j := &Job{
 		then: fn [path] (out string, _ string) {
 			app.download_scans[path] = out
+			downloads_soon()
 			show_note('${os.file_name(path)} · ${out}')
 		}
 	}

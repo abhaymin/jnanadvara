@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "Copied. This code works for {n} more seconds.",
  "Passkey": "Passkey",
  "With a passkey": "With a passkey",
+ "Name": "Name",
+ "Server address": "Server address",
+ "Copy address": "Copy address",
+ "Copy config with key": "Copy config with key",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "",
+ "Reveal": "",
+ "Delete the login for {who} on {site}?": "",
+ "Hide": "",
+ "Show more": "",
+ "Today": "",
+ "Yesterday": "",
+ "There is already a login for {who} on {site}": ""
 }

@@ -1,0 +1,13 @@
+# The address programs can connect to: shown only while the server is on.
+settings
+wait 500
+section ai
+wait 500
+expect nopart mcp-address
+click switch set-mcp
+wait 1000
+expect part mcp-address
+expect part mcp-config
+mark mcp-address
+wait 4000
+quit

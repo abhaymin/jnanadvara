@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "Скопировано. Код действует ещё {n} с.",
  "Passkey": "Ключ доступа",
  "With a passkey": "С ключом доступа",
+ "Name": "Название",
+ "Server address": "Адрес сервера",
+ "Copy address": "Копировать адрес",
+ "Copy config with key": "Копировать настройки с ключом",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "Показать",
+ "Delete the login for {who} on {site}?": "Удалить вход {who} на {site}?",
+ "Hide": "Скрыть",
+ "Show more": "Показать ещё",
+ "Today": "Сегодня",
+ "Yesterday": "Вчера",
+ "There is already a login for {who} on {site}": "Вход {who} на {site} уже есть"
 }

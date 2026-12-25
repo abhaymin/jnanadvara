@@ -137,7 +137,7 @@ fn escape() bool {
 			run_js(v, 'window.__searchVeil && window.__searchVeil.off()', then_nothing, 0)
 		}
 	} else {
-		return false
+		return own_escape()
 	}
 	return true
 }

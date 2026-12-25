@@ -287,6 +287,7 @@ fn bw_said(out string, fail string, done string) {
 		show_note(app.bw_say)
 	}
 	settings_soon()
+	passwords_load()
 }
 
 // What an adapter is asked, as the core is asked it.
@@ -339,6 +340,7 @@ fn on_bw_lock(_ voidptr, _ voidptr) {
 		core_call('{"op":"vault_lock"}')
 		show_note('Vault locked')
 		settings_soon()
+		passwords_load()
 	}
 }
 
@@ -349,6 +351,7 @@ fn on_bw_logout(_ voidptr, _ voidptr) {
 		app.bw_factors, app.bw_pass, app.bw_say = []int{}, '', ''
 		show_note('Signed out of Bitwarden')
 		settings_soon()
+		passwords_load()
 	}
 }
 
@@ -754,102 +757,6 @@ fn offer_to_app(p Pending, url string, item_id string, text string) {
 	}
 }
 
-fn passwords_panel() {
-	head := label(tr('Passwords'))
-	add_class(head, 'head')
-	pack(app.panel, head, false, 0)
-	panel_list('Search passwords')
-	bar := hbox(6)
-	hibp_btn := icon_flat_button('Check breaches (HIBP)', 'shield-alert')
-	connect(hibp_btn, 'clicked', on_pw_hibp_check, unsafe { nil })
-	pack(bar, hibp_btn, false, 0)
-	pack(app.panel, bar, false, 0)
-	if keeper() == 'bitwarden' {
-		return
-	}
-	hint := label(fill('Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.', {}))
-	add_class(hint, 'sub')
-	C.gtk_label_set_line_wrap(hint, 1)
-	pack(app.panel, hint, false, 0)
-}
-
-fn on_pw_hibp_check(_ voidptr, _ voidptr) {
-	if !core_load() {
-		show_note('Install libantarjala_core.so for breach checks')
-		return
-	}
-	res := core_call('{"op":"vault_hibp_check"}')
-	obj := json2.decode[json2.Any](res) or {
-		show_note(res)
-		return
-	}.as_map()
-	err := (obj['error'] or { json2.Any('') }).str()
-	if err != '' {
-		show_note(err)
-		return
-	}
-	breached := (obj['breached'] or { json2.Any(0) }).int()
-	if breached > 0 {
-		show_note(fill('Found {n} breached passwords', {'n': breached.str()}))
-	} else {
-		show_note(tr('No breached passwords found'))
-	}
-}
-
-fn fill_passwords(text string) {
-	if keeper() == 'bitwarden' {
-		all := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_search', 'text': text}))) or { return }
-		if jbool(jat(all, 'locked')) or { false } {
-			list_line(fill('{name} is locked', {'name': 'Bitwarden'}), '', [])
-			return
-		}
-		for item in jarr(jat(all, 'items')) {
-			copy_button := icon_flat_button('Copy Password', 'copy')
-			set_str(copy_button, c'id', jstr(jat(item, 'id')))
-			connect(copy_button, 'clicked', on_copy_password, unsafe { nil })
-			badge := if jbool(jat(item, 'has_passkey')) or { false } { ' · ' + tr('Passkey') } else { '' }
-			list_line('${jstr(jat(item, 'name'))} · ${jstr(jat(item, 'user'))}', jstr(jat(item, 'host')) + badge, [copy_button])
-		}
-		return
-	}
-	low := text.to_lower()
-	for acc in load_accounts() {
-		if !'${acc.host} ${acc.user}'.to_lower().contains(low) {
-			continue
-		}
-		r := C.gtk_list_box_row_new()
-		b := hbox(6)
-		pack(b, drawn('key', 14), false, 0)
-		pack(b, label('${acc.host.trim_string_left('www.')} · ${acc.user}'), true, 0)
-		copy_button := icon_flat_button('Copy Password', 'copy')
-		del := icon_flat_button('Delete', 'trash')
-		for btn in [copy_button, del] {
-			set_str(btn, c'host', acc.host)
-			set_str(btn, c'user', acc.user)
-			pack(b, btn, false, 0)
-		}
-		connect(copy_button, 'clicked', on_copy_password, unsafe { nil })
-		connect(del, 'clicked', on_delete_password, unsafe { nil })
-		C.gtk_container_add(r, b)
-		C.gtk_container_add(app.panel_list, r)
-	}
-}
-
-fn on_copy_password(b voidptr, _ voidptr) {
-	id := get_str(b, c'id')
-	pass := if id != '' {
-		said, why := bw_answer(['get', id], core_call(bw_ask(['get', id], '')))
-		if why != '' {
-			say_fail(why)
-			return
-		}
-		said
-	} else {
-		lookup_password(get_str(b, c'host'), get_str(b, c'user')) or { return }
-	}
-	copy_secret(pass)
-}
-
 fn copy_secret(pass string) {
 	C.gtk_clipboard_set_text(clipboard(), cs(pass), -1)
 	app.clip_pass = pass
@@ -866,8 +773,12 @@ fn on_generate_passphrase(_ voidptr, _ voidptr) {
 	generate('{"op":"vault_generate","words":6}')
 }
 
+fn generated(req string) string {
+	return jstr(jat(json2.decode[json2.Any](core_call(req)) or { json2.null }, 'password'))
+}
+
 fn generate(req string) {
-	made := jstr(jat(json2.decode[json2.Any](core_call(req)) or { json2.null }, 'password'))
+	made := generated(req)
 	if made != '' {
 		copy_secret(made)
 	}
@@ -878,9 +789,4 @@ fn on_clipboard_forget(_ voidptr) int {
 		C.gtk_clipboard_set_text(clipboard(), c'', -1)
 	}
 	return 0
-}
-
-fn on_delete_password(b voidptr, _ voidptr) {
-	forget_password(get_str(b, c'host'), get_str(b, c'user'))
-	C.gtk_widget_destroy(row_of(b))
 }

@@ -14,6 +14,8 @@ fn test_mcp_secret_firewall() {
 	assert mcp_tab_visible(false, 'http://localhost:3000')
 	assert !mcp_tab_visible(true, 'https://example.com')
 	assert !mcp_tab_visible(false, 'search://settings')
+	assert !mcp_tab_visible(false, 'search://passwords')
+	assert !mcp_tab_visible(false, 'search://downloads')
 	assert !mcp_tab_visible(false, 'chrome-extension://abc/popup.html')
 	assert !mcp_tab_visible(false, 'file:///home/user/secret.txt')
 	assert !mcp_tab_visible(false, 'javascript:void(0)')
@@ -72,4 +74,23 @@ fn test_mcp_handle_local_rpc() {
 	fwd6, bad_resp := mcp_handle_local_rpc('{"jsonrpc":"2.0","id":5,"method":"nope"}')
 	assert !fwd6
 	assert bad_resp.contains('-32601')
+}
+
+fn test_mcp_address_lets_in_only_its_own_programs() {
+	good := 'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:99\r\nAuthorization: Bearer abc\r\nContent-Length: 12'
+	said := fn (head string, on bool) string {
+		status, _, _ := mcp_http_check(head, 99, 'abc', on)
+		return status.all_before(' ')
+	}
+	_, _, long := mcp_http_check(good, 99, 'abc', true)
+	assert said(good, true) == '' && long == 12
+	assert said(good, false) == '503'
+	assert said(good.replace('abc', 'abd'), true) == '401'
+	assert said(good.replace('Authorization: Bearer abc\r\n', ''), true) == '401'
+	assert said(good + '\r\nOrigin: https://evil.example', true) == '403'
+	assert said(good.replace('127.0.0.1:99', 'evil.example:99'), true) == '403'
+	assert said(good.replace('POST', 'GET'), true) == '405'
+	assert said(good.replace('/mcp', '/other'), true) == '404'
+	assert said(good.replace('Content-Length: 12', 'X: 1'), true) == '411'
+	assert said(good.replace('Length: 12', 'Length: 99999999999'), true) == '413'
 }

@@ -1,0 +1,90 @@
+# Downloads as a page: what is on its way on top, then a timeline by day, the chosen file's card beside it.
+# Needs managers.py serving on 127.0.0.1:8795.
+key Downloads
+wait 800
+expect url search://downloads
+expect part dl-find
+expect nopart dl-row
+go http://127.0.0.1:8795/file/first.txt
+wait 1500
+go http://127.0.0.1:8795/file/second.pdf
+wait 1500
+go http://127.0.0.1:8795/slow/big.bin
+wait 500
+key Downloads
+wait 1500
+expect part dl-bar big.bin
+expect says dl-count => 1 active
+expect says dl-said big.bin => %
+expect part dl-day Today
+expect part dl-row second.pdf
+mark dl-coming
+wait 6000
+expect nopart dl-bar big.bin
+expect part dl-row big.bin
+expect says dl-count => 3 files
+expect says dl-sub first.txt => 200 KB
+click dl-row first.txt
+wait 600
+expect says dl-name => first.txt
+expect says dl-status => Done
+expect part dl-open
+expect part dl-show
+click dl-copy
+wait 500
+expect offer Copied
+click dl-find
+type second
+wait 600
+expect nopart dl-row first
+expect says dl-name => second.pdf
+press mod-a
+press BackSpace
+wait 500
+press down
+press down
+wait 500
+press enter
+wait 500
+press escape
+wait 500
+mark dl-light
+click dl-row big.bin
+wait 500
+click dl-remove
+wait 700
+expect nopart dl-row big.bin
+expect says dl-count => 2 files
+set theme "dark"
+wait 1200
+mark dl-dark
+resize 640 820
+wait 1200
+expect nopart dl-name
+mark dl-narrow
+click dl-row first.txt
+wait 800
+expect says dl-name => first.txt
+expect nopart dl-find
+mark dl-narrow-card
+click dl-back
+wait 600
+expect part dl-find
+click dl-clear
+wait 700
+expect nopart dl-row
+
+# One on its way can be stopped, and says so.
+go http://127.0.0.1:8795/slow/unwanted.bin
+wait 500
+key Downloads
+wait 1000
+expect part dl-bar unwanted.bin
+click dl-cancel unwanted.bin
+wait 1000
+expect nopart dl-bar unwanted.bin
+click dl-row unwanted.bin
+wait 600
+expect says dl-status => Stopped
+expect nopart dl-open
+quit

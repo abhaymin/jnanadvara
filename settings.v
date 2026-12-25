@@ -41,19 +41,14 @@ struct SettingEntry {
 
 // ---- the guards ----
 
-// Only the app opens Settings: nothing loads a tab to its address, or away from it.
+// Only the app opens its own pages: nothing loads a tab to their address, or away from it.
 fn may_load(from string, to string) bool {
-	return from != settings_url && to != settings_url
+	return !own_url(from) && !own_url(to)
 }
 
-fn is_settings(id u64) bool {
-	t := tab(id) or { return false }
-	return t.url == settings_url
-}
-
-// What is typed on the Settings tab opens in a tab beside it.
+// What is typed on one of them opens in a tab beside it.
 fn loadable(id u64) u64 {
-	return if is_settings(id) { new_tab('', false, id) } else { id }
+	return if is_own(id) { new_tab('', false, id) } else { id }
 }
 
 // Settings, at one of its sections.
@@ -70,22 +65,8 @@ fn show_section(id string) {
 	settings_soon()
 }
 
-// The Settings tab already in this space, else a new one beside this tab.
 fn open_settings() {
-	close_panel()
-	C.gtk_widget_hide(app.field)
-	sync_split_blank_prompts()
-	for t in cur().tabs {
-		if t.url == settings_url {
-			show_tab(t.id)
-			return
-		}
-	}
-	id := new_tab('', false, active_id())
-	mut t := tab(id) or { return }
-	t.url = settings_url
-	t.title = 'Settings'
-	show_tab(id)
+	open_own(settings_url)
 }
 
 // ---- what the page shows ----
@@ -242,6 +223,9 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'ai', 'Agent & MCP', 'Enable MCP browser control', 'Let local AI coding agents read and control tabs over a private socket', 'mcp_enabled', false}
 	if s.mcp_enabled {
 		out << SettingEntry{'ai', 'Agent & MCP', 'Allow page interactions', 'Let MCP agents click, type, select, and scroll inside non-private pages', 'mcp_allow_interact', false}
+		if app.mcp_port != 0 {
+			out << SettingEntry{'ai', 'Agent & MCP', 'Server address', mcp_http_address(), 'mcp_address', false}
+		}
 		out << SettingEntry{'ai', 'Agent & MCP', 'MCP server config', 'Copy the JSON snippet for Claude, Cursor, Codex, or Gemini CLI', 'mcp_config', false}
 	}
 
@@ -310,17 +294,8 @@ fn settings_page() {
 	says(name, 'label', 'Settings')
 	add_class(name, 'setname')
 	pack(nav, name, false, 0)
-	// The box is the line around the icon and the entry; the entry has no frame of its own.
-	find := hbox(4)
-	add_class(find, 'setfind')
-	glass := drawn('search', 13)
-	add_class(glass, 'setglyph')
-	pack(find, glass, false, 0)
 	app.set_find = C.gtk_entry_new()
-	says(app.set_find, 'placeholder-text', 'Find a setting')
-	part_name(app.set_find, 'find-setting')
-	pack(find, app.set_find, true, 0)
-	pack(nav, find, false, 0)
+	pack(nav, find_box(app.set_find, 'Find a setting', 'find-setting'), false, 0)
 	app.set_nav = vbox(2)
 	pack(nav, app.set_nav, false, 0)
 	pack(page, nav, false, 0)
@@ -381,13 +356,7 @@ fn settings_fill() {
 	}
 	find := entry_text(app.set_find)
 	// The control the keyboard is on is drawn again too: it keeps the focus.
-	on := C.gtk_window_get_focus(app.window)
-	held := if on != unsafe { nil } && on != app.set_find
-		&& C.gtk_widget_is_ancestor(on, app.set_page) != 0 {
-		vstr(C.gtk_widget_get_name(on)).clone()
-	} else {
-		''
-	}
+	held := focus_held(app.set_page, app.set_find)
 	clear(app.set_nav)
 	for sec in sections {
 		b := C.gtk_button_new()
@@ -442,12 +411,7 @@ fn settings_fill() {
 		pack(box, last, false, 0)
 	}
 	C.gtk_widget_show_all(app.set_body)
-	if held != '' {
-		again := C.search_named(app.set_page, cs(held))
-		if again != unsafe { nil } {
-			C.gtk_widget_grab_focus(again)
-		}
-	}
+	focus_again(app.set_page, held)
 }
 
 fn wrapped(text string, css string, chars int) voidptr {
@@ -786,6 +750,16 @@ fn setting_control(key string) voidptr {
 				else { 'llama3.2' }
 			}
 			setting_entry(key, s.ai_model, hint)
+		}
+		'mcp_address' {
+			acts := hbox(6)
+			at := act_button('Copy address', on_mcp_copy_address)
+			part_name(at, 'mcp-address')
+			pack(acts, at, false, 0)
+			whole := act_button('Copy config with key', on_mcp_copy_http_config)
+			part_name(whole, 'mcp-config')
+			pack(acts, whole, false, 0)
+			acts
 		}
 		'mcp_config' {
 			act_button('Copy config', on_mcp_copy_config)

@@ -159,7 +159,7 @@ fn on_title(v voidptr, _ voidptr, data voidptr) {
 fn on_uri(v voidptr, _ voidptr, data voidptr) {
 	url := vstr(C.webkit_web_view_get_uri(v))
 	mut t := tab(num(data)) or { return }
-	if url != '' && url != settings_url {
+	if url != '' && !own_url(url) {
 		t.url = url
 		save_soon()
 	}
@@ -233,8 +233,8 @@ fn on_decide_policy(_ voidptr, d voidptr, kind int, data voidptr) int {
 		if action == unsafe { nil } {
 			return 0
 		}
-		// No page goes to Settings.
-		if vstr(C.webkit_uri_request_get_uri(C.webkit_navigation_action_get_request(action))) == settings_url {
+		// No page goes to one of the app's own.
+		if own_url(vstr(C.webkit_uri_request_get_uri(C.webkit_navigation_action_get_request(action)))) {
 			C.webkit_policy_decision_ignore(d)
 			return 1
 		}

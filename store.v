@@ -181,6 +181,7 @@ struct Download {
 	path string
 	done bool
 	private bool // retained only in memory
+	when u64 // when it finished, in seconds since 1970; 0 in lists from before this was kept
 }
 
 struct Account {
@@ -243,6 +244,14 @@ fn load_bookmarks() []Bookmark {
 
 fn load_hidden() map[string][]Hidden {
 	return json2.decode[map[string][]Hidden](read_file('hidden.json')) or { map[string][]Hidden{} }
+}
+
+// When a download came: as noted, else (one from before that was) as its file says; 0 when nobody knows.
+fn download_when(d Download) u64 {
+	if d.when > 0 {
+		return d.when
+	}
+	return if os.is_file(d.path) { u64(os.file_last_mod_unix(d.path)) } else { 0 }
 }
 
 fn unfinished_downloads(downloads []Download) []Download {

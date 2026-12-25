@@ -37,8 +37,8 @@ struct ChatTurn {
 }
 
 fn (t &Tab) name() string {
-	if t.url == settings_url {
-		return tr('Settings')
+	if page := own_page(t.url) {
+		return tr(page.name)
 	}
 	if t.title != '' {
 		return t.title
@@ -225,6 +225,8 @@ mut:
 	snap_seq            u64
 	snap_cbs            map[u64]fn (string)
 	mcp_running         bool
+	mcp_port            int    // the address on this computer, once it is open
+	mcp_key             string // what a program has to send with it
 	mcp_session_client  string
 	mcp_session_name    string
 	mcp_session_summary string
@@ -241,6 +243,8 @@ mut:
 	set_section     string
 	core            CoreLib
 	set_soon        bool
+	pw              Passwords // the Passwords page (managers.v)
+	dl              Downloads // and Downloads
 	store_bar       voidptr // over an extension's store page, its Add to Jñānadvāra
 	store_key       string  // what the store bar shows now
 	test            &SelfTest = unsafe { nil } // SEARCH_TEST's script, while it runs
@@ -882,6 +886,7 @@ fn on_destroy(_ voidptr, _ voidptr) {
 fn on_sleep_tick(_ voidptr) int {
 	sleep_idle()
 	mcp_cleanup_idle_tabs()
+	passwords_watch()
 	return 1
 }
 
@@ -1018,7 +1023,8 @@ fn apply_theme() {
 	C.search_set_prefers_dark(gb(dark))
 	// Settings' quiet text: light.css's @muted is 3.3:1 on white, Settings wants 4.5:1.
 	css := (if dark { dark_css } else { light_css }) + '\n@define-color setmuted ' +
-		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n' + style_css.replace('Cantarell,', script_fonts()) + more_css() + ext_css +
+		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n@define-color danger ' +
+		(if dark { '#f28b82' } else { '#c5221f' }) + ';\n@define-color warn ' + (if dark { '#e8b36a' } else { '#8a5000' }) + ';\n' + style_css.replace('Cantarell,', script_fonts()) + more_css() + ext_css +
 		glass_css(dark) + card_css(dark)
 	C.gtk_css_provider_load_from_data(app.css, cs(css), css.len, unsafe { nil })
 	apply_blur()
@@ -1225,6 +1231,52 @@ button.swatch {
 .setbody button.swatch:hover, .setbody button.wallpick:hover { box-shadow: inset 0 0 0 2px @setmuted; }
 .setbody button.swatch.on, .setbody button.wallpick.on { box-shadow: inset 0 0 0 2px @ink; }
 .setbody .keyword { min-height: 28px; }
+/* Passwords and Downloads (managers.v): a list, and the card of what is chosen in it. */
+.setnav.alone { border: none; }
+.carded .setnav.alone { border-radius: 9px; }
+.setnav.end { border-right: none; border-left: 1px solid @hairline; padding: 26px 16px; }
+.carded .setnav.end { border-radius: 0 9px 9px 0; }
+.setnav label.settitle { font-size: 13px; font-weight: 500; color: @ink; }
+.setnav label.setdesc { font-size: 12px; color: @setmuted; }
+.setnav button.act, .setnav button.pick {
+  min-height: 0; padding: 3px 9px; border: none; border-radius: 8px; box-shadow: none;
+  background-image: none; background-color: @wash; color: @ink; font-size: 12px;
+}
+.setnav button.act:hover { background-color: @faint; }
+.setnav button.pick:hover { background-color: @hairline; }
+.setnav button.pick.on, .setnav button.pick.on:hover { background-color: @ink; color: @ground; }
+.setnav button.pick label.count { opacity: 0.7; }
+.setpage list { background: none; }
+.setpage list.pick row { padding: 7px 9px; border-radius: 8px; background: none; color: @ink; outline: 2px solid @ink; outline-offset: -2px; -gtk-outline-radius: 8px; }
+.setpage list.pick row:hover { background-color: @wash; }
+.setpage list.pick row:selected { background-color: @hairline; }
+.setpage list.pick label.setgroup { padding: 14px 2px 6px 2px; }
+.setbody list.pick row { padding: 0 9px; }
+.setbody .tlwords { padding: 8px 0; }
+.setbody .tlline { min-width: 1px; background-color: @faint; }
+.setbody .tldot { min-width: 7px; min-height: 7px; border-radius: 50%; background-color: @ink; }
+.setbody .tldot.off { background-color: @warn; }
+.setbody .setfind {
+  min-height: 30px; padding: 0 8px; border: 1px solid @faint; border-radius: 8px; background-color: @ground;
+}
+.setbody .setfind entry { min-height: 0; padding: 0; border: none; background: none; }
+.setpage .setfind.focus, .setbody .fields entry:focus, .setbody .area.focus { border-color: @ink; }
+.setbody .setrow.last { border-bottom: none; }
+.setbody .running { padding: 12px 14px; }
+.setbody .area { padding: 6px 8px; border: 1px solid @faint; border-radius: 8px; background-color: @ground; }
+.setbody .area textview, .setbody .area textview text { background: none; color: @ink; font-size: 12.5px; }
+.setnav:disabled { opacity: 0.55; }
+.setbody button.act.primary, .setbody button.act.primary:hover { background-color: @ink; color: @ground; }
+.setbody .badge { padding: 2px 7px; border-radius: 6px; background-color: @wash; color: @setmuted; }
+.setbody .badge label { font-size: 11px; }
+.setpage .warn, .setbody .badge.warn { color: @warn; }
+.setpage .danger, .setbody .danger label, .setbody label.danger { color: @danger; }
+.setbody progressbar trough, .setbody progressbar progress {
+  min-height: 3px; min-width: 48px; border: none; border-radius: 2px; box-shadow: none; background-image: none; background-color: @faint;
+}
+.setbody progressbar progress { min-width: 0; background-color: @ink; }
+.setbody .danger progressbar progress { background-color: @danger; }
+.setbody .setempty { padding: 48px 12px; }
 .storebar {
   margin: 8px 8px 0 8px; padding: 0 14px; min-height: 52px; border-radius: 10px;
   background-color: @ground; border: 1px solid @hairline; color: @ink;
@@ -1696,7 +1748,7 @@ struct Line {
 	icon    voidptr
 	live    bool
 	group   int
-	gear    bool // Settings, which shows the gear
+	glyph   string // the drawn icon of a page of the app's own
 	split   bool
 }
 
@@ -1729,13 +1781,13 @@ fn render() {
 			live:    t.id in s.shown()
 			split:   s.split_at(t.id) >= 0
 			group:   t.group
-			gear:    t.url == settings_url
+			glyph:   (own_page(t.url) or { OwnPage{} }).glyph
 		}
 	}
 	// Restored tabs ask WebKit's icon store once, so they show their icon before they load.
 	for mut t in s.tabs {
 		if t.icon == unsafe { nil } && !t.asked_icon && t.view == unsafe { nil } && t.url != ''
-			&& t.url != settings_url {
+			&& !own_url(t.url) {
 			t.asked_icon = true
 			stored_icon(t.id, t.url)
 		}
@@ -1750,8 +1802,8 @@ fn render() {
 		}
 		C.gtk_widget_set_can_focus(b, 0)
 		C.gtk_widget_set_tooltip_text(b, cs(l.name))
-		C.gtk_container_add(b, if l.gear {
-			drawn('settings', 16)
+		C.gtk_container_add(b, if l.glyph != '' {
+			drawn(l.glyph, 16)
 		} else if l.icon != unsafe { nil } {
 			picture(l.icon, 20)
 		} else {
@@ -1808,8 +1860,8 @@ fn render() {
 		t := tab(active_id()) or { &Tab{} }
 		addr_text := if t.url == '' {
 			tr('Search or enter address')
-		} else if t.url == settings_url {
-			tr('Settings')
+		} else if own_url(t.url) {
+			t.name()
 		} else {
 			bare(t.url)
 		}
@@ -1974,8 +2026,8 @@ fn picture(p voidptr, size int) voidptr {
 
 // A row's icon, or its letter on a small tile.
 fn mark(l Line) voidptr {
-	if l.gear {
-		g := drawn('settings', 15)
+	if l.glyph != '' {
+		g := drawn(l.glyph, 15)
 		add_class(g, 'gear')
 		return g
 	}
@@ -2008,7 +2060,7 @@ fn tab_clicked(id u64) {
 		t.human_took_over = true
 		agent_bar_update()
 	}
-	if id != active_id() || t.url == '' || t.pinned || is_settings(id) {
+	if id != active_id() || t.url == '' || t.pinned || own_url(t.url) {
 		show_tab(id)
 		return
 	}
@@ -2126,7 +2178,7 @@ fn tab_menu(id u64, ev voidptr) {
 	// The mouse isn't the only way into a split and out of it.
 	if cur().split_at(id) >= 0 {
 		items << ['Take Out of Split', 'apart']
-	} else if id != active_id() && !t.pinned && t.url != settings_url {
+	} else if id != active_id() && !t.pinned && !own_url(t.url) {
 		items << ['Show Beside This Page', 'beside']
 	}
 	if web {
@@ -2180,8 +2232,8 @@ fn ensure_view(id u64) voidptr {
 	if t.view != unsafe { nil } {
 		return t.view
 	}
-	// Settings has no web page: nothing can script it.
-	if t.url == settings_url {
+	// The app's own pages have no web page: nothing can script them.
+	if own_url(t.url) {
 		return unsafe { nil }
 	}
 	v := make_view(id, t.private, unsafe { nil })
@@ -2255,9 +2307,9 @@ fn show_tab(id u64) {
 	}
 	if in_split {
 		show_split(s.shown())
-	} else if t.url == settings_url {
+	} else if own_url(t.url) {
 		unsplit_stage()
-		settings_show()
+		own_show(t.url)
 	} else if t.url == '' {
 		unsplit_stage()
 		C.gtk_stack_set_visible_child_name(app.stack, c'blank')
@@ -2298,8 +2350,8 @@ fn show_tab(id u64) {
 fn new_tab(url string, private bool, after u64) u64 {
 	id := app.next
 	app.next++
-	// A new tab is never made at Settings' address: open_settings() makes it one.
-	mut t := blank_tab(id, if url == settings_url { '' } else { url }, '', false, private)
+	// A new tab is never made at an own page's address: open_own() makes it one.
+	mut t := blank_tab(id, if own_url(url) { '' } else { url }, '', false, private)
 	t.group = joining(after, private)
 	insert_after(t, after)
 	return id
@@ -2402,8 +2454,8 @@ fn reopen() {
 		return
 	}
 	last := app.closed.pop()
-	if last.url == settings_url {
-		open_settings()
+	if own_url(last.url) {
+		open_own(last.url)
 		return
 	}
 	id := new_tab(last.url, false, 0)

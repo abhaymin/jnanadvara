@@ -4,6 +4,9 @@
 // Secret firewall excludes private tabs, internal URLs, password/payment inputs, and file://.
 module main
 
+import crypto.hmac
+import crypto.rand
+import net
 import net.http
 import net.unix
 import os
@@ -135,6 +138,13 @@ fn mcp_tools_list_json() string {
 		']}'
 }
 
+// The version a program asks for, when this server speaks it.
+fn mcp_protocol_for(req map[string]json2.Any) string {
+	params := (req['params'] or { json2.Any(map[string]json2.Any{}) }).as_map()
+	asked := (params['protocolVersion'] or { json2.Any('') }).str()
+	return if asked in ['2025-03-26', '2025-06-18'] { asked } else { mcp_protocol_version }
+}
+
 // Handles JSON-RPC methods that do not require the live browser window.
 // Returns (forward_to_browser, immediate_response_json).
 fn mcp_handle_local_rpc(line string) (bool, string) {
@@ -149,7 +159,7 @@ fn mcp_handle_local_rpc(line string) (bool, string) {
 	match method {
 		'initialize' {
 			return false, mcp_json_rpc_result(id, json2.Any({
-				'protocolVersion': json2.Any(mcp_protocol_version)
+				'protocolVersion': json2.Any(mcp_protocol_for(req))
 				'capabilities':    json2.Any({
 					'tools': json2.Any(map[string]json2.Any{})
 				})
@@ -248,7 +258,11 @@ fn mcp_sync_server() {
 }
 
 fn mcp_start_server() {
-	if !app.settings.mcp_enabled || app.mcp_running {
+	if !app.settings.mcp_enabled {
+		return
+	}
+	mcp_start_http()
+	if app.mcp_running {
 		return
 	}
 	path := mcp_sock_path()
@@ -306,13 +320,158 @@ fn mcp_handle_conn(mut conn unix.StreamConn) {
 	if line == '' {
 		return
 	}
+	conn.write_string(mcp_ask(line) + '\n') or {}
+}
+
+// One request, answered on the window's own thread.
+fn mcp_ask(line string) string {
 	job := &McpJob{
 		req:   line
 		reply: chan string{cap: 1}
 	}
 	C.g_idle_add(on_mcp_job, voidptr(job))
-	resp := <-job.reply
-	conn.write_string(resp + '\n') or {}
+	return <-job.reply
+}
+
+// ---- the same server at an address on this computer ----
+
+// The port and the key stay from one start to the next, so a program's settings keep working. Once open it
+// stays open, and answers 503 while the switch is off.
+fn mcp_start_http() {
+	if app.mcp_port != 0 {
+		return
+	}
+	file := os.join_path(home(), 'mcp.http')
+	kept := (os.read_file(file) or { '' }).trim_space()
+	mut key := kept.all_after(':')
+	if key.len != 64 {
+		key = (rand.bytes(32) or { return }).hex()
+	}
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:${kept.all_before(':').int()}') or {
+		net.listen_tcp(.ip, '127.0.0.1:0') or { return }
+	}
+	port := int((listener.addr() or { return }).port() or { return })
+	line := '${port}:${key}'
+	if line != kept {
+		// Made private before the key is in it.
+		mut f := os.open_file(file, 'w', 0o600) or { return }
+		os.chmod(file, 0o600) or {
+			f.close()
+			return
+		}
+		f.write_string(line) or {
+			f.close()
+			return
+		}
+		f.close()
+	}
+	app.mcp_port = port
+	app.mcp_key = key
+	spawn fn (mut l net.TcpListener, port int, key string) {
+		for {
+			mut conn := l.accept() or { continue }
+			spawn mcp_http_conn(mut conn, port, key)
+		}
+	}(mut listener, port, key)
+}
+
+fn mcp_http_conn(mut conn net.TcpConn, port int, key string) {
+	defer {
+		conn.close() or {}
+	}
+	conn.set_read_timeout(10 * time.second)
+	mut data := []u8{}
+	mut buf := []u8{len: 8192}
+	mut at := -1
+	for at < 0 {
+		n := conn.read(mut buf) or { return }
+		if n <= 0 || data.len > 16384 {
+			return
+		}
+		data << buf[..n]
+		at = data.bytestr().index('\r\n\r\n') or { -1 }
+	}
+	status, more, want := mcp_http_check(data[..at].bytestr(), port, key, app.settings.mcp_enabled)
+	mut said, mut body := status, ''
+	if status == '' {
+		data = data[at + 4..].clone()
+		for data.len < want {
+			n := conn.read(mut buf) or { return }
+			if n <= 0 {
+				return
+			}
+			data << buf[..n]
+		}
+		req := json2.decode[json2.Any](data[..want].bytestr()) or { json2.null }
+		if req !is map[string]json2.Any {
+			said, body = '400 Bad Request', mcp_json_rpc_error(json2.null, -32700, 'Invalid JSON')
+		} else if 'id' !in req.as_map() {
+			said = '202 Accepted'
+		} else {
+			said, body = '200 OK', mcp_ask(req.json_str())
+		}
+	}
+	conn.write_string('HTTP/1.1 ${said}\r\nContent-Type: application/json\r\nContent-Length: ${body.len}\r\nCache-Control: no-store\r\nConnection: close\r\n${more}\r\n${body}') or {}
+	// What a refused request still had to say is read first: hung up on, the program would see the connection
+	// break and not the answer.
+	net.shutdown(conn.sock.handle, how: .write)
+	conn.set_read_timeout(2 * time.second)
+	for left := 8 * 1024 * 1024; left > 0; {
+		n := conn.read(mut buf) or { break }
+		if n <= 0 {
+			break
+		}
+		left -= n
+	}
+}
+
+// Whether a request may come in: what is refused, or '' and how long its body is.
+fn mcp_http_check(head string, port int, key string, on bool) (string, string, int) {
+	lines := head.split('\r\n')
+	mut heads := map[string]string{}
+	for l in lines[1..] {
+		heads[l.all_before(':').trim_space().to_lower()] = l.all_after_first(':').trim_space()
+	}
+	// Only a web page sends an Origin, and only one that had its own name point here asks for another host.
+	if 'origin' in heads || heads['host'] !in ['127.0.0.1:${port}', 'localhost:${port}'] {
+		return '403 Forbidden', '', 0
+	}
+	if !hmac.equal(heads['authorization'].bytes(), 'Bearer ${key}'.bytes()) {
+		return '401 Unauthorized', 'WWW-Authenticate: Bearer\r\n', 0
+	}
+	if !on {
+		return '503 Service Unavailable', '', 0
+	}
+	words := lines[0].split(' ')
+	if words.len < 2 || words[1] != '/mcp' {
+		return '404 Not Found', '', 0
+	}
+	if words[0] != 'POST' {
+		return '405 Method Not Allowed', 'Allow: POST\r\n', 0
+	}
+	long := heads['content-length']
+	if long == '' || !long.contains_only('0123456789') {
+		return '411 Length Required', '', 0
+	}
+	if long.len > 7 || long.int() > 4 * 1024 * 1024 {
+		return '413 Content Too Large', '', 0
+	}
+	return '', '', long.int()
+}
+
+fn mcp_http_address() string {
+	return 'http://127.0.0.1:${app.mcp_port}/mcp'
+}
+
+fn on_mcp_copy_address(_ voidptr, _ voidptr) {
+	C.gtk_clipboard_set_text(clipboard(), cs(mcp_http_address()), -1)
+	show_note(tr('Copied'))
+}
+
+fn on_mcp_copy_http_config(_ voidptr, _ voidptr) {
+	snippet := '{\n  "mcpServers": {\n    "jnanadvara": {\n      "type": "http",\n      "url": "${mcp_http_address()}",\n      "headers": { "Authorization": "Bearer ${app.mcp_key}" }\n    }\n  }\n}'
+	C.gtk_clipboard_set_text(clipboard(), cs(snippet), -1)
+	show_note(tr('Copied'))
 }
 
 fn on_mcp_job(data voidptr) int {

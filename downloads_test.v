@@ -18,3 +18,11 @@ fn test_clear_finished_preserves_unfinished_and_private_history_filter() {
 	assert rows == [active, stopped]
 	assert downloads_for_disk(rows) == [stopped]
 }
+
+// Lists from before a download's time was kept still read.
+fn test_a_download_without_its_time_reads() {
+	old := json2.decode[[]Download]('[{"url":"https://a.org/f","path":"/x/f","done":true}]')!
+	assert old == [Download{url: 'https://a.org/f', path: '/x/f', done: true}]
+	assert download_when(old[0]) == 0
+	assert download_when(Download{when: 7}) == 7
+}

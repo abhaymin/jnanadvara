@@ -1,35 +1,35 @@
 module main
 
-// SPEC › Settings is a tab: only the app opens it.
-fn test_settings_address_is_the_apps_own() {
-	// Nothing loads a tab to Settings, or a Settings tab away.
+// SPEC › Settings is a tab, and so are Passwords and Downloads: only the app opens them.
+fn test_own_addresses_are_the_apps_own() {
 	assert may_load('', 'https://example.com')
 	assert may_load('https://a.org/', 'https://b.org/')
-	assert !may_load('', settings_url)
-	assert !may_load('https://a.org/', settings_url)
-	assert !may_load(settings_url, 'https://example.com')
-	// Typed, the address is searched, never gone to.
-	for typed in [settings_url, 'search:settings', 'SEARCH://settings'] {
-		to := destination(typed, 'https://duckduckgo.com/?q=%s') or { '' }
-		assert to.starts_with('https://duckduckgo.com/?q='), typed
-	}
-	// A new tab is never made at it (a page's link, an extension's tabs.create).
 	app.spaces = [&Space{
 		name: 'Home'
 	}]
 	app.space = 0
 	app.next = 1
-	id := new_tab(settings_url, false, 0)
-	t := tab(id) or { panic('no tab') }
-	assert t.url == ''
-	assert !is_settings(id)
-	// Made Settings by the app, nothing loads it elsewhere and its tab has no page.
-	mut s := tab(id) or { panic('no tab') }
-	s.url = settings_url
-	assert is_settings(id)
-	assert ensure_view(id) == unsafe { nil }
-	other := new_tab('', false, 0)
-	assert !is_settings(other)
+	for own in [settings_url, passwords_url, downloads_url] {
+		// Nothing loads a tab to one of them, or away from it.
+		assert !may_load('', own)
+		assert !may_load('https://a.org/', own)
+		assert !may_load(own, 'https://example.com')
+		// Typed, the address is searched, never gone to.
+		for typed in [own, own.replace('://', ':'), own.replace('search:', 'SEARCH:')] {
+			to := destination(typed, 'https://duckduckgo.com/?q=%s') or { '' }
+			assert to.starts_with('https://duckduckgo.com/?q='), typed
+		}
+		// A new tab is never made at it (a page's link, an extension's tabs.create).
+		id := new_tab(own, false, 0)
+		mut t := tab(id) or { panic('no tab') }
+		assert t.url == ''
+		assert !is_own(id)
+		// Made one by the app, nothing loads it elsewhere and its tab has no page.
+		t.url = own
+		assert is_own(id)
+		assert ensure_view(id) == unsafe { nil }
+	}
+	assert !is_own(new_tab('', false, 0))
 }
 
 // Find looks through every section's titles and lines, grouped by section.

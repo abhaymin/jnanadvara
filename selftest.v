@@ -11,9 +11,13 @@
 //   settings                   open Settings as a tab
 //   section <id>               show a Settings section
 //   find <words>               find on the page
+//   resize <w> <h>             the window's size
+//   put <part> => <text>       fill a box of the Passwords form
+//   ago <seconds>              a revealed login as if that much of its time had gone
 //   store add                  press the store bar's Add to Jñānadvāra (on an extension's store page)
 //   mark <name>                print MARK <name> and hold 3 s, for an outside screenshot
 //   expect url|title|tabs|field|active|split|saved|ext|storebar <want>
+//   expect says <part> => <text>  what a label or a box holds (empty: nothing in it)
 //   expect read <0..1>         how far the tab in front is read, within 0.1
 //
 // After go and key Back/Forward/Reload it waits for the page's load to finish (up to 15 s).
@@ -125,6 +129,7 @@ fn run_cmd(name string) bool {
 		'Duplicate' { duplicate(id) }
 		'History' { open_panel('history') }
 		'Downloads' { open_panel('downloads') }
+		'Passwords' { open_panel('passwords') }
 		'Settings' { open_settings() }
 		'Reload' { reload_active() }
 		'ZoomIn' { zoom(0.1) }
@@ -246,6 +251,22 @@ fn test_step() {
 				judge(line, false, "not an extension's store page")
 			}
 		}
+		'resize' {
+			C.gtk_window_resize(app.window, rest.all_before(' ').int(), rest.all_after(' ').int())
+			pause = 1000
+		}
+		'put' {
+			w := C.search_named(app.window, cs(rest.all_before('=>').trim_space()))
+			if w == unsafe { nil } {
+				judge(line, false, 'nothing shown as that')
+			} else {
+				put_text(w, rest.all_after('=>').trim_space())
+			}
+		}
+		'ago' {
+			app.pw.until -= u64(rest.int())
+			pause = 1500
+		}
 		'mark' {
 			test_log('MARK ${rest}')
 			pause = 3000
@@ -363,7 +384,8 @@ fn test_step() {
 	if t.queue.len > 0 {
 		C.g_timeout_add(40, on_test_input, unsafe { nil })
 	}
-	if wait_load {
+	// A page of the app's own loads nothing.
+	if wait_load && !is_own(active_id()) {
 		t.tab = active_id()
 		t.loads = loads_before
 		t.tries = 60
@@ -477,6 +499,12 @@ fn test_expect(line string, what string, want string, id u64) {
 		'part' {
 			mut x, mut y := 0, 0
 			ok = C.search_part(app.window, cs(want), &x, &y) != 0
+		}
+		'says' {
+			w := C.search_named(app.window, cs(want.all_before('=>').trim_space()))
+			said := want.all_after('=>').trim_space()
+			got = if w == unsafe { nil } { 'nothing shown' } else { text_of(w) }
+			ok = w != unsafe { nil } && if said == '' { got == '' } else { got.contains(said) }
 		}
 		'nopart' {
 			mut x, mut y := 0, 0

@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "コピーしました。このコードはあと{n}秒使えます。",
  "Passkey": "パスキー",
  "With a passkey": "パスキーあり",
+ "Name": "名前",
+ "Server address": "サーバーのアドレス",
+ "Copy address": "アドレスをコピー",
+ "Copy config with key": "キー付きの設定をコピー",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "表示",
+ "Delete the login for {who} on {site}?": "{site} の {who} のログインを削除しますか？",
+ "Hide": "隠す",
+ "Show more": "さらに表示",
+ "Today": "今日",
+ "Yesterday": "昨日",
+ "There is already a login for {who} on {site}": "{site} には {who} のログインがすでにあります"
 }

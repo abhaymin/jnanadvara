@@ -533,7 +533,7 @@ fn may_merge(id u64, with u64) bool {
 	s := cur()
 	a, b := tab(id) or { return false }, tab(with) or { return false }
 	at := s.split_at(with)
-	return id != with && a.url != settings_url && b.url != settings_url
+	return id != with && !own_url(a.url) && !own_url(b.url)
 		&& (at < 0 || (s.splits[at].len < 4 && id !in s.splits[at]))
 }
 

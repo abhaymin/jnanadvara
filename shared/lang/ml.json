@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "പകർത്തി. ഈ കോഡ് ഇനി {n} സെക്കൻഡ് കൂടി പ്രവർത്തിക്കും.",
  "Passkey": "പാസ്‌കീ",
  "With a passkey": "പാസ്‌കീ ഉള്ളവ",
+ "Name": "പേര്",
+ "Server address": "സെർവർ വിലാസം",
+ "Copy address": "വിലാസം പകർത്തുക",
+ "Copy config with key": "കീ സഹിതം കോൺഫിഗ് പകർത്തുക",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "കാണിക്കുക",
+ "Delete the login for {who} on {site}?": "{site} ൽ {who} ന്റെ ലോഗിൻ ഇല്ലാതാക്കണോ?",
+ "Hide": "മറയ്ക്കുക",
+ "Show more": "കൂടുതൽ കാണിക്കുക",
+ "Today": "ഇന്ന്",
+ "Yesterday": "ഇന്നലെ",
+ "There is already a login for {who} on {site}": "{site} ൽ {who} ന്റെ ലോഗിൻ ഇതിനകം ഉണ്ട്"
 }

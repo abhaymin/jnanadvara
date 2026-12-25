@@ -263,6 +263,11 @@ fn on_field_activate(_ voidptr, _ voidptr) {
 
 fn field_go() {
 	text := entry_text(app.entry)
+	// Typed whole in the app's own field, and there only, these open (a page, a link and an extension can't).
+	if text.trim_space() in [passwords_url, downloads_url] {
+		open_own(text.trim_space())
+		return
+	}
 	at := selected_hit()
 	t := tmpl()
 	here := active_id()

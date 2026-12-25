@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "کاپی ہو گیا۔ یہ کوڈ مزید {n} سیکنڈ چلے گا۔",
  "Passkey": "پاس کی",
  "With a passkey": "پاس کی والے",
+ "Name": "نام",
+ "Server address": "سرور کا پتہ",
+ "Copy address": "پتہ کاپی کریں",
+ "Copy config with key": "کلید سمیت کنفیگ کاپی کریں",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "دکھائیں",
+ "Delete the login for {who} on {site}?": "{site} پر {who} کا لاگ اِن حذف کریں؟",
+ "Hide": "چھپائیں",
+ "Show more": "مزید دکھائیں",
+ "Today": "آج",
+ "Yesterday": "گزشتہ کل",
+ "There is already a login for {who} on {site}": "{site} پر {who} کا لاگ اِن پہلے سے موجود ہے"
 }

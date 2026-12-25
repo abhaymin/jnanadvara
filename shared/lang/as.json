@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "কপি হ'ল। এই ক'ডটো আৰু {n} ছেকেণ্ড চলিব।",
  "Passkey": "পাছকি",
  "With a passkey": "পাছকি থকা",
+ "Name": "নাম",
+ "Server address": "ছাৰ্ভাৰৰ ঠিকনা",
+ "Copy address": "ঠিকনা কপি কৰক",
+ "Copy config with key": "কীৰ সৈতে কনফিগ কপি কৰক",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "দেখুৱাওক",
+ "Delete the login for {who} on {site}?": "{site}ত {who}ৰ লগইন মচিবনে?",
+ "Hide": "লুকুৱাওক",
+ "Show more": "অধিক দেখুৱাওক",
+ "Today": "আজি",
+ "Yesterday": "কালি",
+ "There is already a login for {who} on {site}": "{site}ত {who}ৰ লগইন ইতিমধ্যে আছে"
 }

@@ -27,7 +27,7 @@ fn test_every_sentence_asked_for_is_listed() {
 	for text in [$embed_file('app.v').to_string(), $embed_file('settings.v').to_string(),
 		$embed_file('page.v').to_string(), $embed_file('panels.v').to_string(), $embed_file('ext.v').to_string(),
 		$embed_file('vault.v').to_string(), $embed_file('field.v').to_string(), $embed_file('groups.v').to_string(),
-		$embed_file('address.v').to_string()] {
+		$embed_file('address.v').to_string(), $embed_file('managers.v').to_string()] {
 		for ask in ['tr', 'fill', 'show_note', 'flat_button', 'act_button'] {
 			for q in ["'", '"'] {
 				for part in text.split('${ask}(${q}')[1..] {

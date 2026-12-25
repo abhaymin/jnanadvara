@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "ನಕಲಿಸಲಾಗಿದೆ. ಈ ಕೋಡ್ ಇನ್ನೂ {n} ಸೆಕೆಂಡು ಕೆಲಸ ಮಾಡುತ್ತದೆ.",
  "Passkey": "ಪಾಸ್‌ಕೀ",
  "With a passkey": "ಪಾಸ್‌ಕೀ ಇರುವವು",
+ "Name": "ಹೆಸರು",
+ "Server address": "ಸರ್ವರ್ ವಿಳಾಸ",
+ "Copy address": "ವಿಳಾಸ ನಕಲಿಸಿ",
+ "Copy config with key": "ಕೀ ಸಹಿತ ಕಾನ್ಫಿಗ್ ನಕಲಿಸಿ",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "ತೋರಿಸಿ",
+ "Delete the login for {who} on {site}?": "{site} ನಲ್ಲಿ {who} ಅವರ ಲಾಗಿನ್ ಅಳಿಸಬೇಕೇ?",
+ "Hide": "ಮರೆಮಾಡಿ",
+ "Show more": "ಇನ್ನಷ್ಟು ತೋರಿಸಿ",
+ "Today": "ಇಂದು",
+ "Yesterday": "ನಿನ್ನೆ",
+ "There is already a login for {who} on {site}": "{site} ನಲ್ಲಿ {who} ಅವರ ಲಾಗಿನ್ ಈಗಾಗಲೇ ಇದೆ"
 }

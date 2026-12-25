@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "Kopiert. Dieser Code gilt noch {n} Sekunden.",
  "Passkey": "Passkey",
  "With a passkey": "Mit Passkey",
+ "Name": "Name",
+ "Server address": "Serveradresse",
+ "Copy address": "Adresse kopieren",
+ "Copy config with key": "Konfiguration mit Schlüssel kopieren",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "Anzeigen",
+ "Delete the login for {who} on {site}?": "Anmeldung für {who} auf {site} löschen?",
+ "Hide": "Ausblenden",
+ "Show more": "Mehr anzeigen",
+ "Today": "Heute",
+ "Yesterday": "Gestern",
+ "There is already a login for {who} on {site}": "Es gibt bereits eine Anmeldung für {who} auf {site}"
 }

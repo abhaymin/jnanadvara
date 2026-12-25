@@ -703,6 +703,10 @@
  "Copied. This code works for {n} more seconds.": "已复制。此验证码还可使用 {n} 秒。",
  "Passkey": "通行密钥",
  "With a passkey": "有通行密钥",
+ "Name": "名称",
+ "Server address": "服务器地址",
+ "Copy address": "复制地址",
+ "Copy config with key": "复制配置（含密钥）",
  "Agent & MCP": "Agent & MCP",
  "Agent stopped": "Agent stopped",
  "Allow page interactions": "Allow page interactions",
@@ -723,5 +727,13 @@
  "Summarize this page": "Summarize this page",
  "Tidy": "Tidy",
  "You": "You",
- "{n} background": "{n} background"
+ "{n} background": "{n} background",
+ "2FA": "2FA",
+ "Reveal": "显示",
+ "Delete the login for {who} on {site}?": "删除 {site} 上 {who} 的登录信息？",
+ "Hide": "隐藏",
+ "Show more": "显示更多",
+ "Today": "今天",
+ "Yesterday": "昨天",
+ "There is already a login for {who} on {site}": "{site} 上已有 {who} 的登录信息"
 }
