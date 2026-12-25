@@ -28,7 +28,7 @@ jobs:
           echo "$RUNNER_TEMP/v" >> "$GITHUB_PATH"
       - name: Run tests
         run: |
-          PATH=/usr/bin:$PATH v -cc gcc test *_test.v
+          PATH=/usr/bin:$PATH v -cc gcc -d own_crypto test *_test.v
           PATH=/usr/bin:$PATH v -check -shared syncnative/native.v
       - name: Build binary
         run: |
