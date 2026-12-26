@@ -7,14 +7,20 @@ import time
 fn test_sign_ins_show_only_on_their_own_site() {
 	assert same_site('example.com', 'https://example.com/login')
 	assert same_site('www.example.com', 'https://example.com/')
-	assert same_site('login.example.com', 'https://example.com/')
-	assert same_site('example.com', 'https://login.example.com/')
+	assert same_site('one.example.com', 'https://ONE.example.com/a')
+	assert !same_site('login.example.com', 'https://example.com/')
+	assert !same_site('example.com', 'https://login.example.com/')
+	assert !same_site('two.example.com', 'https://one.example.com/')
+	assert !same_site('www.com', 'https://com/')
+	assert same_site('[2001:db8::1]', 'http://[2001:DB8::1]:8080/')
+	assert !same_site('[2001:db8::1]', 'http://[2001:db8::2]/')
 	assert same_site('127.0.0.1', 'http://127.0.0.1:8765/')
 	assert !same_site('example.com.evil.net', 'https://example.com/')
 	assert !same_site('evilexample.com', 'https://example.com/')
 	assert !same_site('example.org', 'https://example.com/')
 	assert !same_site('com', 'https://example.com/')
 	assert !same_site('example.com', '')
+	assert !same_site('', '')
 }
 
 fn test_an_adapter_answers_through_its_exit_code_and_gets_secrets_on_stdin() {

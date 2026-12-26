@@ -330,6 +330,10 @@ fn host(url string) string {
 	if at := h.last_index('@') {
 		h = h[at + 1..]
 	}
+	// `[2001:db8::1]:443`: the port is after the bracket.
+	if h.starts_with('[') && h.contains(']') {
+		return h.all_before(']').to_lower() + ']'
+	}
 	return h.all_before(':').to_lower()
 }
 

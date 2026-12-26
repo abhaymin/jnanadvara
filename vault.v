@@ -495,16 +495,18 @@ fn read_all(fd int) string {
 	return all.bytestr()
 }
 
-// Whether a sign-in saved for `uri` belongs on a page at `h`: the same host, or one of them
-// under the other (a sign-in kept for example.com on login.example.com, and the other way).
-// ponytail: no public-suffix list, as in Antarjāla's vault.rs.
+// A host without its leading `www.`: `www.example.com` and `example.com` are one site.
+fn bare_host(h string) string {
+	s := h.trim_string_right('.')
+	rest := s.trim_string_left('www.')
+	return if rest.contains('.') { rest } else { s }
+}
+
+// Whether a sign-in saved for `uri` belongs on a page at `h`: the same host, `www.` aside, as in
+// Antarjāla's crypto.rs. One saved on one.example.com is not for two.example.com or example.com.
 fn same_site(h string, uri string) bool {
-	a := h.trim_string_left('www.')
-	b := host(uri).trim_string_left('www.')
-	if a == '' || b == '' {
-		return false
-	}
-	return a == b || (b.contains('.') && a.ends_with('.' + b)) || (a.contains('.') && b.ends_with('.' + a))
+	a := bare_host(h)
+	return a != '' && a == bare_host(host(uri))
 }
 
 // An adapter call off the window's thread; `then` hears the answer on it.
