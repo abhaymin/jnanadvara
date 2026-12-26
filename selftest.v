@@ -22,6 +22,9 @@
 //
 // After go and key Back/Forward/Reload it waits for the page's load to finish (up to 15 s).
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
+//   endpage                    the page's process ends, as when the system takes it (Linux)
+//   lowmemory                  as when memory runs low: the tab left longest ago sleeps
+//   expect awake <n>           n tabs have their page
 //   quit                       end (the report is written as steps run)
 //
 // Real input: events made as the system makes them and put on the display's queue (search.h),
@@ -373,6 +376,17 @@ fn test_step() {
 				wait_load = verb == 'press' && rest == 'enter'
 			}
 		}
+		// The page's process ended, as when the system takes it; and memory running low.
+		'endpage' {
+			v := view_of(id)
+			if v != unsafe { nil } {
+				C.webkit_web_view_terminate_web_process(v)
+			}
+			pause = 2500
+		}
+		'lowmemory' {
+			sleep_oldest(0)
+		}
 		'quit' {
 			test_finish()
 			return
@@ -451,6 +465,14 @@ fn test_expect(line string, what string, want string, id u64) {
 		}
 		'tabs' {
 			ok, got = s.tabs.len.str() == want, s.tabs.len.str()
+		}
+		// How many tabs have their page.
+		'awake' {
+			mut n := 0
+			for sp in app.spaces {
+				n += sp.tabs.filter(it.view != unsafe { nil }).len
+			}
+			ok, got = n.str() == want, n.str()
 		}
 		'field' {
 			got = if visible(app.field) { 'open' } else { 'closed' }
