@@ -47,6 +47,9 @@ fn test_addresses_read_back() {
 	assert editable('http://localhost:3000/') == 'localhost:3000'
 	assert bare('https://www.github.com/') == 'github.com'
 	assert host('https://user@Docs.RS:443/x') == 'docs.rs'
+	// An IPv6 address keeps its colons: cut at the first, different machines would be one site.
+	assert host('http://[2001:DB8::1]:8080/x') == '[2001:db8::1]'
+	assert host('https://user@[::1]/') == '[::1]'
 	assert letter('', 'https://www.arena.na/x') == 'A'
 	assert letter('hello', '') == 'H'
 }
