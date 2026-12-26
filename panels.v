@@ -323,9 +323,11 @@ fn on_show_all_hidden(_ voidptr, _ voidptr) {
 }
 
 fn reload_active() {
-	v := view_of(active_id())
-	if v != unsafe { nil } {
-		C.webkit_web_view_reload(v)
+	t := tab(active_id()) or { return }
+	if t.died {
+		revive(t.id)
+	} else if t.view != unsafe { nil } {
+		C.webkit_web_view_reload(t.view)
 	}
 }
 

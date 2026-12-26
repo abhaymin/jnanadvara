@@ -4,6 +4,7 @@
 module main
 
 import json2
+import os
 
 const shield_json = $embed_file('shared/shield.json').to_string()
 const reader_js = $embed_file('shared/reader.js').to_string()
@@ -17,6 +18,9 @@ const agent_js = $embed_file('shared/agent.js').to_string()
 // only when it changes (shared/bridge.js's reporter; Jñānadvāra doesn't load bridge.js). The
 // first scroll after a quiet spell is told at once: a page's timers run late in a covered window.
 const reading_js = "(function(){ if (window.__searchRead) return; window.__searchRead = true; var read = -1, due = false, last = 0; function reading(){ due = false; last = Date.now(); var el = document.scrollingElement || document.documentElement; var max = el.scrollHeight - window.innerHeight; var r = max > 0 ? Math.round(Math.min(1, Math.max(0, window.scrollY / max)) * 100) / 100 : 0; if (r !== read) { read = r; var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.searchRead; if (h) h.postMessage(String(r)); } } window.addEventListener('scroll', function(){ var wait = 100 - (Date.now() - last); if (wait <= 0) reading(); else if (!due) { due = true; setTimeout(reading, wait); } }, { passive: true }); if (document.readyState === 'complete') reading(); else window.addEventListener('load', reading); })();"
+
+// Whether something typed is still there, so the page isn't put to sleep under it.
+const typed_js = "(function(){ var typed = false, boxes = new Set(); addEventListener('input', function(e){ if (!e.isTrusted) return; boxes.add(e.composedPath()[0] || e.target); var now = false; boxes.forEach(function(el){ if (!el.isConnected) boxes.delete(el); else if ((el.value || el.textContent || '').trim()) now = true; }); var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.searchTyped; if (h && now !== typed) { typed = now; h.postMessage(now ? '1' : ''); } }, true); })();"
 
 // What a script's answer is wanted for (packed beside the tab id in the callback's data).
 const then_nothing = u64(0)
@@ -125,6 +129,8 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchPeek')
 	connect(ucm, 'script-message-received::searchRead', on_read, ptr(id))
 	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchRead')
+	connect(ucm, 'script-message-received::searchTyped', on_typed, ptr(id))
+	C.webkit_user_content_manager_register_script_message_handler(ucm, c'searchTyped')
 	ext_wire_tab(ucm, id, private)
 
 	connect(v, 'notify::title', on_title, ptr(id))
@@ -133,6 +139,7 @@ fn make_view(id u64, private bool, related voidptr) voidptr {
 	connect(v, 'load-changed', on_load_changed, ptr(id))
 	connect(v, 'create', on_create, ptr(id))
 	connect(v, 'close', on_view_close, ptr(id))
+	connect(v, 'web-process-terminated', on_page_died, ptr(id))
 	connect(v, 'decide-policy', on_decide_policy, ptr(id))
 	watch_find(v)
 	connect(v, 'draw', on_view_draw, unsafe { nil })
@@ -182,6 +189,11 @@ fn on_read(_ voidptr, result voidptr, data voidptr) {
 	mut t := tab(num(data)) or { return }
 	t.read = said(result).f32()
 	reading_paint()
+}
+
+fn on_typed(_ voidptr, result voidptr, data voidptr) {
+	mut t := tab(num(data)) or { return }
+	t.typed = said(result) == '1'
 }
 
 fn on_view_close(_ voidptr, data voidptr) {
@@ -276,6 +288,7 @@ fn on_load_changed(v voidptr, event int, data voidptr) {
 		}
 		mut t := tab(id) or { return }
 		t.read = 0
+		t.typed = false
 		reading_paint()
 	}
 	if event == C.WEBKIT_LOAD_STARTED || event == C.WEBKIT_LOAD_COMMITTED {
@@ -344,6 +357,7 @@ fn add_scripts(ucm voidptr) {
 	add_script(ucm, ease_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, veil_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	add_script(ucm, reading_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
+	add_script(ucm, typed_js, C.WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES)
 	add_script(ucm, agent_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	// WebKitGTK has no passkeys: the page gets ours, before its own scripts.
 	if keeper() != 'extension' {
@@ -782,31 +796,148 @@ fn unfloat() {
 	show_tab(id)
 }
 
-// Tabs not looked at for a while give their page back, as Search's do;
-// a site kept awake, one playing sound, or the floating one never does.
+// Whether a tab may give its page back: not one in front in its space, playing sound, floating,
+// private, or of a site kept awake.
+fn can_sleep(t &Tab) bool {
+	return t.view != unsafe { nil } && !t.private && t.id != app.floating
+		&& !app.spaces.any(t.id in it.shown())
+		&& !(app.settings.keep_awake && paused(app.settings.awake_sites, host(t.url)))
+		&& C.webkit_web_view_is_playing_audio(t.view) == 0
+}
+
+// Tabs not looked at for a while give their page back, as Search's do.
 fn sleep_idle() {
 	limit := u64(app.settings.sleep_minutes) * 60
 	if limit == 0 {
 		return
 	}
 	at := now()
-	mut live := []u64{}
-	for s in app.spaces {
-		live << s.shown()
-	}
 	for mut s in app.spaces {
 		for mut t in s.tabs {
-			if t.view == unsafe { nil } || t.id in live || t.id == app.floating || t.private
-				|| at <= t.used + limit {
-				continue
-			}
-			if app.settings.keep_awake && paused(app.settings.awake_sites, host(t.url)) {
-				continue
-			}
-			if C.webkit_web_view_is_playing_audio(t.view) == 0 {
+			if at > t.used + limit && can_sleep(t) {
 				drop_view(mut t)
 			}
 		}
+	}
+}
+
+// Memory is low: the tab left longest ago gives its page back, before the system takes one. Never one
+// left in the last ten seconds, one with something typed in it, one an agent is working in, or `keep`;
+// and none at all when tabs are set never to sleep.
+fn sleep_oldest(keep u64) {
+	if app.settings.sleep_minutes == 0 {
+		return
+	}
+	mut oldest := &Tab(unsafe { nil })
+	for s in app.spaces {
+		for t in s.tabs {
+			if t.id == keep || t.typed || (t.agent_owned && !t.human_took_over) || now() < t.used + 10 {
+				continue
+			}
+			if (oldest == unsafe { nil } || t.used < oldest.used) && can_sleep(t) {
+				oldest = t
+			}
+		}
+	}
+	if oldest != unsafe { nil } {
+		drop_view(mut oldest)
+	}
+}
+
+// Whether so little memory is left that a tab should give its page back.
+fn low_memory() bool {
+	m := os.read_file('/proc/meminfo') or { return false }
+	mut total := field_of(m, 'MemTotal:') * 1024
+	mut free := field_of(m, 'MemAvailable:') * 1024
+	// A limit set on this program (a container, a service) can be tighter than the machine's own.
+	own := os.read_file('/proc/self/cgroup') or { '' }
+	mut dir := ''
+	for l in own.split_into_lines() {
+		if l.starts_with('0::') {
+			dir = l[3..]
+		}
+	}
+	for dir.len > 1 {
+		at := '/sys/fs/cgroup' + dir
+		dir = dir.all_before_last('/')
+		max := (os.read_file(at + '/memory.max') or { '' }).trim_space()
+		if !max.is_int() {
+			continue
+		}
+		used := (os.read_file(at + '/memory.current') or { '0' }).trim_space().u64()
+		stat := os.read_file(at + '/memory.stat') or { '' }
+		// Files kept in memory are given up when it is needed.
+		files := field_of(stat, 'inactive_file') + field_of(stat, 'active_file')
+		held := if used > files { used - files } else { u64(0) }
+		room := if max.u64() > held { max.u64() - held } else { u64(0) }
+		total = if max.u64() < total { max.u64() } else { total }
+		free = if room < free { room } else { free }
+	}
+	return too_little(total, free)
+}
+
+// The number after `name` in the kernel's "name value" lines; 0 when it isn't there.
+fn field_of(text string, name string) u64 {
+	for l in text.split_into_lines() {
+		if l.starts_with(name) {
+			return l[name.len..].trim_space().all_before(' ').u64()
+		}
+	}
+	return 0
+}
+
+// Under an eighth of the memory, but at least 256 MB and at most 1 GB. Nothing known is not low.
+fn too_little(total u64, free u64) bool {
+	least, most := u64(256) << 20, u64(1) << 30
+	part := total / 8
+	return total > 0 && free < if part < least {
+		least
+	} else if part > most {
+		most
+	} else {
+		part
+	}
+}
+
+// ---- a page whose process went ----
+
+// One on screen, or an agent's, is opened again at once, twice; the third time in a row it is said, as on
+// the phones. Any other opens again when it is next shown.
+fn on_page_died(_ voidptr, _ int, data voidptr) {
+	// Not inside the page's own signal.
+	C.g_idle_add(on_page_died_soon, data)
+}
+
+fn on_page_died_soon(data voidptr) int {
+	id := num(data)
+	mut t := tab(id) or { return 0 }
+	if t.view == unsafe { nil } {
+		return 0
+	}
+	seen := id in cur().shown() || id == app.floating || t == app.peek
+	t.deaths = if now() > t.fell + 60 { u32(1) } else { t.deaths + 1 }
+	t.fell = now()
+	t.died = true
+	if t.deaths < 3 {
+		if seen || t.agent_owned {
+			revive(id)
+		}
+	} else if seen {
+		show_offer("${tr('This page stopped')}. ${tr("It stopped three times in a row, so it wasn't opened again. Your other tabs are fine.")}",
+			'Reload')
+		app.offer_do = fn [id] () {
+			revive(id)
+		}
+	}
+	return 0
+}
+
+// The page opened again in the web view it had, which keeps its way back.
+fn revive(id u64) {
+	mut t := tab(id) or { return }
+	t.died = false
+	if t.view != unsafe { nil } {
+		page_open(t.view, t.url)
 	}
 }
 

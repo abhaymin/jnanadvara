@@ -27,6 +27,10 @@ mut:
 	loaded          string // the address its page was loaded from; `url` may be ahead, a page still on its way
 	agent_owned     bool
 	human_took_over bool
+	typed           bool // something typed in its page is still there: not put to sleep to free memory
+	died            bool // its page's process went (the system took it, or it crashed); it opens again when next shown
+	deaths          u32  // times in a row that has happened, and when it last did
+	fell            u64
 }
 
 struct ChatTurn {
@@ -737,6 +741,7 @@ fn build() {
 		}
 	}
 	C.g_timeout_add_seconds(60, on_sleep_tick, unsafe { nil })
+	C.g_timeout_add_seconds(5, on_memory_tick, unsafe { nil })
 	C.g_idle_add(on_ext_start, unsafe { nil })
 }
 
@@ -914,6 +919,14 @@ fn on_delete(_ voidptr, _ voidptr, _ voidptr) int {
 
 fn on_destroy(_ voidptr, _ voidptr) {
 	C.gtk_main_quit()
+}
+
+// While memory runs low, one tab at a time gives its page back.
+fn on_memory_tick(_ voidptr) int {
+	if low_memory() {
+		sleep_oldest(0)
+	}
+	return 1
 }
 
 fn on_sleep_tick(_ voidptr) int {
@@ -2265,11 +2278,17 @@ fn view_of(id u64) voidptr {
 fn ensure_view(id u64) voidptr {
 	mut t := tab(id) or { return unsafe { nil } }
 	if t.view != unsafe { nil } {
+		if t.died {
+			revive(id)
+		}
 		return t.view
 	}
 	// The app's own pages have no web page: nothing can script them.
 	if own_url(t.url) {
 		return unsafe { nil }
+	}
+	if low_memory() {
+		sleep_oldest(id)
 	}
 	v := make_view(id, t.private, unsafe { nil })
 	t.view = v
@@ -2333,6 +2352,12 @@ fn show_tab(id u64) {
 		virtual_type_cancel(true)
 	}
 	was_blank := (tab(prev_id) or { &Tab{} }).url == ''
+	// A tab is last used when it is left, not when it was opened (a second less, so the one now in front is first).
+	if id != prev_id {
+		if mut left := tab(prev_id) {
+			left.used = if left.used > now() - 1 { left.used } else { now() - 1 }
+		}
+	}
 	app.space = si
 	mut s := app.spaces[si]
 	s.active = id

@@ -379,6 +379,7 @@ fn C.webkit_web_view_go_forward(v voidptr)
 fn C.webkit_web_view_get_zoom_level(v voidptr) f64
 fn C.webkit_web_view_set_zoom_level(v voidptr, z f64)
 fn C.webkit_web_view_is_playing_audio(v voidptr) int
+fn C.webkit_web_view_terminate_web_process(v voidptr)
 fn C.webkit_web_view_get_find_controller(v voidptr) voidptr
 fn C.webkit_web_view_get_inspector(v voidptr) voidptr
 fn C.webkit_web_inspector_show(i voidptr)
