@@ -193,7 +193,12 @@ fn on_read(_ voidptr, result voidptr, data voidptr) {
 
 fn on_typed(_ voidptr, result voidptr, data voidptr) {
 	mut t := tab(num(data)) or { return }
-	t.typed = said(result) == '1'
+	// Each frame says it once when it has something, and once when it has nothing left.
+	if said(result) == '1' {
+		t.typed++
+	} else if t.typed > 0 {
+		t.typed--
+	}
 }
 
 fn on_view_close(_ voidptr, data voidptr) {
@@ -288,7 +293,7 @@ fn on_load_changed(v voidptr, event int, data voidptr) {
 		}
 		mut t := tab(id) or { return }
 		t.read = 0
-		t.typed = false
+		t.typed = 0
 		reading_paint()
 	}
 	if event == C.WEBKIT_LOAD_STARTED || event == C.WEBKIT_LOAD_COMMITTED {
@@ -797,9 +802,10 @@ fn unfloat() {
 }
 
 // Whether a tab may give its page back: not one in front in its space, playing sound, floating,
-// private, or of a site kept awake.
+// private, of a site kept awake, with something typed in it, or one an agent is working in.
 fn can_sleep(t &Tab) bool {
-	return t.view != unsafe { nil } && !t.private && t.id != app.floating
+	return t.view != unsafe { nil } && !t.private && t.typed == 0
+		&& (!t.agent_owned || t.human_took_over) && t.id != app.floating
 		&& !app.spaces.any(t.id in it.shown())
 		&& !(app.settings.keep_awake && paused(app.settings.awake_sites, host(t.url)))
 		&& C.webkit_web_view_is_playing_audio(t.view) == 0
@@ -822,8 +828,7 @@ fn sleep_idle() {
 }
 
 // Memory is low: the tab left longest ago gives its page back, before the system takes one. Never one
-// left in the last ten seconds, one with something typed in it, one an agent is working in, or `keep`;
-// and none at all when tabs are set never to sleep.
+// left in the last ten seconds, or `keep`; and none at all when tabs are set never to sleep.
 fn sleep_oldest(keep u64) {
 	if app.settings.sleep_minutes == 0 {
 		return
@@ -831,7 +836,7 @@ fn sleep_oldest(keep u64) {
 	mut oldest := &Tab(unsafe { nil })
 	for s in app.spaces {
 		for t in s.tabs {
-			if t.id == keep || t.typed || (t.agent_owned && !t.human_took_over) || now() < t.used + 10 {
+			if t.id == keep || now() < t.used + 10 {
 				continue
 			}
 			if (oldest == unsafe { nil } || t.used < oldest.used) && can_sleep(t) {
@@ -857,9 +862,13 @@ fn low_memory() bool {
 			dir = l[3..]
 		}
 	}
-	for dir.len > 1 {
+	// Up to the top itself: inside a container that is where its limit is.
+	mut top := false
+	for !top {
+		dir = dir.trim_right('/')
+		top = dir == ''
 		at := '/sys/fs/cgroup' + dir
-		dir = dir.all_before_last('/')
+		dir = if top { '' } else { dir.all_before_last('/') }
 		max := (os.read_file(at + '/memory.max') or { '' }).trim_space()
 		if !max.is_int() {
 			continue

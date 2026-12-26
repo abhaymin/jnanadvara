@@ -27,7 +27,7 @@ mut:
 	loaded          string // the address its page was loaded from; `url` may be ahead, a page still on its way
 	agent_owned     bool
 	human_took_over bool
-	typed           bool // something typed in its page is still there: not put to sleep to free memory
+	typed           int  // how many frames of its page still hold something typed: not put to sleep under them
 	died            bool // its page's process went (the system took it, or it crashed); it opens again when next shown
 	deaths          u32  // times in a row that has happened, and when it last did
 	fell            u64
