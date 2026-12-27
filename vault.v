@@ -642,11 +642,24 @@ fn forms_js(id u64, url string, js string) {
 	}
 }
 
+// What that menu says (shared/forms.js), in the language chosen.
+const menu_said = ['Vault is locked', 'Unlock vault', '{name} is locked', 'Unlock {name}…',
+	'Authenticator code', 'Generate strong password…', 'Type from clipboard…', 'Type',
+	'Type with the virtual keyboard', '(no name)']
+
+fn menu_words() string {
+	mut out := map[string]string{}
+	for en in menu_said {
+		out[en] = tr(en)
+	}
+	return json2.encode(out)
+}
+
 // The menu under a sign-in, new-password, or 2FA field: the accounts, or a way to unlock the app.
 fn show_accounts(id u64, url string, users []string, locked string, mode string, prefer string) {
 	l := if locked == '' { 'null' } else { json2.encode(locked) }
 	m := if mode in ['totp', 'new_pass'] { mode } else { 'pass' }
-	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l}, ${json2.encode(m)}, ${json2.encode(prefer)})')
+	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l}, ${json2.encode(m)}, ${json2.encode(prefer)}, ${menu_words()})')
 }
 
 fn fill_form(id u64, url string, user string, pass string) {

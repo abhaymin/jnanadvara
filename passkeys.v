@@ -231,14 +231,6 @@ fn on_passkey_no(_ voidptr, _ voidptr) {
 	passkey_decline()
 }
 
-fn on_passkey_ext(_ voidptr, _ voidptr) {
-	a := app.passkey
-	if a != unsafe { nil } {
-		passkey_reply(a, '{"fallback":true}')
-		passkey_end()
-	}
-}
-
 fn on_passkey_yes(b voidptr, _ voidptr) {
 	mut a := app.passkey
 	if a == unsafe { nil } || a.busy {
@@ -333,10 +325,6 @@ fn on_passkey_draw(_ voidptr) int {
 	} else {
 		pack(card, row, false, 0)
 	}
-	ext_btn := C.gtk_button_new_with_label(cs(tr('Use external')))
-	part_name(ext_btn, 'button Use external')
-	connect(ext_btn, 'clicked', on_passkey_ext, unsafe { nil })
-	pack(if a.choices.len > 1 { card } else { row }, ext_btn, false, 0)
 	says_no := if a.choices.len == 0 { 'Close' } else { 'Not now' }
 	no := C.gtk_button_new_with_label(cs(tr(says_no)))
 	part_name(no, 'button ${says_no}')
