@@ -5,12 +5,15 @@ import os
 import time
 
 fn test_sign_ins_show_only_on_their_own_site() {
+	// The rest of a site is the shared core's to say: without it, or with one from before, only the same host is.
+	wide := core_call('{"op":"same_site","url":"https://a.example.com/","saved":"https://example.com/"}').contains('"yes":true')
 	assert same_site('example.com', 'https://example.com/login')
 	assert same_site('www.example.com', 'https://example.com/')
 	assert same_site('one.example.com', 'https://ONE.example.com/a')
-	assert !same_site('login.example.com', 'https://example.com/')
-	assert !same_site('example.com', 'https://login.example.com/')
-	assert !same_site('two.example.com', 'https://one.example.com/')
+	assert same_site('login.example.com', 'https://example.com/') == wide
+	assert same_site('example.com', 'https://login.example.com/') == wide
+	assert same_site('two.example.com', 'https://one.example.com/') == wide
+	assert saved_on('www.example.com', ['https://example.com/']) == ''
 	assert !same_site('www.com', 'https://com/')
 	assert same_site('[2001:db8::1]', 'http://[2001:DB8::1]:8080/')
 	assert !same_site('[2001:db8::1]', 'http://[2001:db8::2]/')
@@ -59,8 +62,8 @@ fn test_an_adapter_answers_through_its_exit_code_and_gets_secrets_on_stdin() {
 
 fn test_the_signed_in_vault_answers_as_an_adapter_does() {
 	url := 'https://example.com/login'
-	out, fail := bw_answer(['list', url], '{"locked":false,"items":[{"id":"1","user":"al","url":"https://other.example/","has_totp":true}]}')
-	assert fail == '' && out == '[{"id":"1","user":"al","uris":["https://example.com/login"],"has_totp":true}]'
+	out, fail := bw_answer(['list', url], '{"locked":false,"items":[{"id":"1","user":"al","url":"https://other.example/","has_totp":true,"on":"example.org"}]}')
+	assert fail == '' && out == '[{"id":"1","user":"al","uris":["https://example.com/login"],"has_totp":true,"on":"example.org"}]'
 	pass, _ := bw_answer(['get', '1', url], '{"user":"al","pass":"p\\"1","totp":"482910"}')
 	assert pass == 'p"1'
 	code, _ := bw_answer(['totp', '1', url], '{"user":"al","pass":"p\\"1","totp":"482910"}')

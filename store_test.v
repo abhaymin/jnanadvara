@@ -25,12 +25,6 @@ fn test_files_read_as_search_rs_writes_them() {
 	remember(mut h, 'about:blank', '', 4)
 	assert h.len == 2
 	assert h[0].url == 'https://a.org/' && h[0].visits == 2 && h[0].title == 'A again'
-
-	marks := chrome_marks('{"roots":{"bookmark_bar":{"name":"Bar","type":"folder","children":[
-            {"name":"Rust","type":"url","url":"https://rust-lang.org/"},
-            {"name":"Docs","type":"folder","children":[{"name":"V","type":"url","url":"https://vlang.io/"}]}]}}}')
-	assert marks.len == 2
-	assert marks[1].title == 'V' && marks[1].folder == 'Bar/Docs'
 }
 
 // SPEC's two examples, as written there, and an older file without the new fields.

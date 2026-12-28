@@ -66,6 +66,7 @@ fn show_section(id string) {
 }
 
 fn open_settings() {
+	app.near = nearby()
 	open_own(settings_url)
 }
 
@@ -82,9 +83,14 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'general', 'Search', 'Site keywords', 'Type a keyword and words, like “yt cats”, to search that site directly', 'keywords', true}
 	out << SettingEntry{'general', 'Language', 'Language', 'The language of menus, buttons and messages', 'language', true}
 	out << SettingEntry{'general', 'Language', 'Translate pages to', "Translate Page sends the page's address to Google", 'translate_to', true}
+	if core_available() {
+		out << SettingEntry{'general', 'Other browsers', 'Bring in bookmarks', 'From another browser on this computer, or from the HTML file any browser can export. Ones you already have stay as they are', 'marks_in', true}
+		out << SettingEntry{'general', 'Other browsers', 'Save bookmarks to a file', 'An HTML file that any browser can bring in', 'marks_out', false}
+	}
 	out << SettingEntry{'general', 'Links', 'Peek at links', 'Shift-click a link to see it in a card over the page', 'peek', false}
 
 	out << SettingEntry{'appearance', 'Window', 'Light or dark', 'System follows your desktop', 'theme', false}
+	out << SettingEntry{'appearance', 'Window', 'Colours', "Quiet greys, the lamp's green and cream with its doorway on a new tab, or your desktop's own", 'skin', true}
 	out << SettingEntry{'appearance', 'Window', 'Glass', 'What is behind the window shows through the column and the frame, blurred', 'glass', false}
 	if s.glass {
 		out << SettingEntry{'appearance', 'Window', 'Transparency', 'How much of the desktop shows through', 'glass_clear', false}
@@ -118,6 +124,37 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'privacy', 'Data', 'Cookies and site data', 'Clearing signs you out of sites', 'clear_data', false}
 
 	out << SettingEntry{'passwords', '', 'Who keeps your passwords', 'Choose a password manager to have it save and fill sign-ins instead', 'passwords', true}
+	if s.passwords == 'app' {
+		own := !keeper_apps.any(it[0] == s.password_app)
+		what := match s.password_app {
+			'keepassxc' { 'KeePassXC on this computer, with no extension' }
+			'rbw' { 'Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window' }
+			'pass' { "The standard Unix password manager, in browserpass's layout: site/user" }
+			else { "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes" }
+		}
+		out << SettingEntry{'passwords', '', 'Which app', what, 'password_app', true}
+		if own {
+			out << SettingEntry{'passwords', '', 'Your adapter', 'Its full path. Only this box can set it', 'pw_path', true}
+		}
+		if s.password_app == 'keepassxc' {
+			out << SettingEntry{'passwords', '', 'Connect', keepassxc_how, 'pw_connect', false}
+		}
+		out << SettingEntry{'passwords', '', 'Check the connection', 'Asks the app whether it is set up and unlocked', 'pw_check', false}
+	}
+	second := second_keeper()
+	if s.passwords != 'extension' {
+		out << SettingEntry{'passwords', '', 'Look here second', if s.passwords == 'browser' {
+			"One more place to look. It's asked only when you choose it under a sign-in field"
+		} else {
+			"One more place to look, before this browser's own vault. Each is asked only when you choose it under a sign-in field"
+		}, 'password_second', true}
+	}
+	if second != '' && second != 'bitwarden' && s.passwords != 'extension' {
+		if second == 'keepassxc' {
+			out << SettingEntry{'passwords', '', 'Connect', keepassxc_how, 'pw_connect_2', false}
+		}
+		out << SettingEntry{'passwords', '', 'Check the connection', 'Asks the app whether it is set up and unlocked', 'pw_check_2', false}
+	}
 	if s.passwords in ['browser', 'bitwarden'] {
 		out << SettingEntry{'passwords', '', 'When you sign in', 'Save new and changed passwords on their own, with Undo, or ask each time', 'password_saving', true}
 		if core_available() {
@@ -125,15 +162,26 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		}
 		if s.passwords == 'browser' {
 			out << SettingEntry{'passwords', '', 'Saved passwords', "Kept in your desktop's keyring, never in a file", 'pw_show', false}
-			if core_available() {
-				out << SettingEntry{'passwords', 'Security', 'Ask for the master password for passkeys', 'Off, your yes on the card is enough', 'passkey_password', false}
-			}
+		}
+	}
+	if s.passwords != 'extension' {
+		if core_available() {
+			out << SettingEntry{'passwords', '', 'Bring in passwords', bring_say(), 'bring', false}
+			out << SettingEntry{'passwords', '', 'Save passwords to a file', "For another browser or password manager. The file isn't locked: anyone who opens it can read your passwords. Passkeys stay here", 'logins_out', false}
 		}
 		out << SettingEntry{'passwords', 'Security', 'Auto-lock vault', 'Locks your passwords automatically after you step away', 'vault_lock_minutes', true}
+		if uses_bitwarden() && core_available() {
+			out << SettingEntry{'passwords', 'Security', 'Stay unlocked after a restart', "If your vault was open when the browser closed, it opens again at the next start. Its key is kept in this device's keyring. Off, every start asks for the master password", 'vault_stay_open', false}
+		}
+		if s.passwords == 'browser' && core_available() {
+			out << SettingEntry{'passwords', 'Security', 'Ask for the master password for passkeys', 'Off, your yes on the card is enough', 'passkey_password', false}
+		}
 		out << SettingEntry{'passwords', 'Security', 'Clipboard auto-clear', 'Clears a copied password from the clipboard after a short time', 'vault_clipboard_seconds', false}
 		out << SettingEntry{'passwords', 'Security', 'HTTPS only', 'Fill passwords on secure https sites only', 'vault_require_https', false}
 	}
-	match s.passwords {
+	// The one in use, and the second.
+	for kind in [s.passwords, if second == 'bitwarden' { second } else { '' }] {
+	match kind {
 		'bitwarden' {
 			out << SettingEntry{'passwords', 'Bitwarden', 'Server URL', 'Sign in directly to Bitwarden or your own Vaultwarden server, with no extension', 'bw_server', true}
 			if core_available() {
@@ -152,23 +200,23 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		'extension' {
 			out << SettingEntry{'passwords', '', "Add your manager's extension", fill("Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", {}), 'pw_store', false}
 		}
-		'app' {
-			own := !keeper_apps.any(it[0] == s.password_app)
-			what := match s.password_app {
-				'rbw' { 'Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window' }
-				'pass' { "The standard Unix password manager, in browserpass's layout: site/user" }
-				else { "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes" }
-			}
-			out << SettingEntry{'passwords', '', 'Which app', what, 'password_app', true}
-			if own {
-				out << SettingEntry{'passwords', '', 'Your adapter', 'Its full path. Only this box can set it', 'pw_path', true}
-			}
-			out << SettingEntry{'passwords', '', 'Check the connection', 'Asks the app whether it is set up and unlocked', 'pw_check', false}
-		}
 		else {}
 	}
+	}
+	p := sync_here()
+	st := if core_available() { sync_status() } else { SyncStatus{} }
+	if st.configured {
+		mut what := ['Up to three, each with a full encrypted copy, in case one is lost or away']
+		for n, at in st.places {
+			if at.mode != 'off' && at.error != '' {
+				what = [place_away(n + 1, at.error)]
+				break
+			}
+		}
+		out << SettingEntry{'sync', 'Encrypted sync', 'Sync places', what[0], 'sync_place', true}
+	}
 	out << SettingEntry{'sync', 'Encrypted sync', 'Sync method', 'Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing', 'sync_mode', true}
-	match s.sync_mode {
+	match p.mode {
 		'folder' {
 			out << SettingEntry{'sync', 'Encrypted sync', 'Folder path', 'Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.', 'sync_folder', true}
 		}
@@ -210,10 +258,23 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 		}
 		else {}
 	}
-	if s.sync_mode != 'off' {
-		out << SettingEntry{'sync', 'Encrypted sync', 'Auto-sync interval', 'Automatically sync encrypted snapshots in the background', 'sync_interval_minutes', false}
+	if p.mode != 'off' {
+		pass := match p.mode {
+			'webdav' { 'WebDAV password' }
+			'sftp', 'ftp', 'smb' { 'NAS password (kept private)' }
+			else { '' }
+		}
+		if pass != '' {
+			out << SettingEntry{'sync', 'Encrypted sync', 'Password', pass, 'sync_secret', true}
+		}
+		// These two are the same for every place, so they are asked with the first.
+		if app.sync_at == 0 {
+			out << SettingEntry{'sync', 'Encrypted sync', "This device's name", 'Your other devices list it under this name', 'sync_device_name', true}
+			out << SettingEntry{'sync', 'Encrypted sync', 'Passphrase', 'Locks what is synced. Use the same one on every device', 'sync_passphrase', true}
+		}
+		out << SettingEntry{'sync', 'Encrypted sync', 'Setup', sync_line(st, p), 'sync_save', false}
+		out << SettingEntry{'sync', 'Encrypted sync', 'Auto-sync interval', 'Automatically sync encrypted snapshots in the background', 'sync_interval_minutes', true}
 		out << SettingEntry{'sync', 'Encrypted sync', 'Include encrypted vault', 'Sync vault.enc alongside bookmarks. It stays encrypted with your master password', 'sync_include_vault', false}
-		out << SettingEntry{'sync', 'Encrypted sync', 'Sync now', 'Sync bookmarks, keywords, and open tabs through antarjala-core', 'sync_now', false}
 	}
 
 	out << SettingEntry{'ai', 'AI Assistant', 'Enable AI assistant', 'Summarize pages, ask questions, or tidy tabs. Off until switched on', 'ai_enabled', false}
@@ -250,10 +311,18 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	}
 	out << SettingEntry{'extensions', 'Good to know', 'What runs', "Content scripts, popups, background pages, storage, messages and tabs. A few of Chrome's APIs aren't here yet, so an extension that needs them may not work", '', false}
 
-	out << SettingEntry{'about', '', 'Jñānadvāra', "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.", '', false}
+	out << SettingEntry{'about', '', 'Jñānadvāra ${mcp_server_version}${trial}', "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.", '', false}
 	out << SettingEntry{'about', '', 'The idea', fill('{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.', {}), '', false}
 	out << SettingEntry{'about', '', 'Your files', home(), '', false}
 	out << SettingEntry{'about', '', 'Credits', 'Reader script and ad-block rules come from Search by Office Commun, MIT licence.', '', false}
+	if core_available() {
+		n := crash_logs().n
+		out << SettingEntry{'about', '', 'Crash logs', if n == 0 {
+			'None. If something goes wrong, a log is kept on this device and sent nowhere'
+		} else {
+			fill('{n} kept on this device, sent nowhere by themselves. They hold no addresses, pages or passwords', {'n': n.str()})
+		}, if n > 0 { 'crash_logs' } else { '' }, false}
+	}
 	return out
 }
 
@@ -470,10 +539,16 @@ fn part_id(key string) string {
 		'mcp_enabled' { 'set-mcp' }
 		'mcp_allow_interact' { 'set-mcp-interact' }
 		'passkey_password' { 'set-passkey-password' }
+		'vault_stay_open' { 'set-stay-open' }
 		'keep_awake' { 'set-awake' }
 		'peek', 'glass', 'dusk', 'tiles', 'shield', 'easy_read', 'calm', 'vault_require_https' { 'set-${key}' }
 		'where' { 'layout' }
 		'page_card' { 'page' }
+		'password_second' { 'keeper-second' }
+		'passwords' { 'keeper' }
+		'password_app' { 'keeper-app' }
+		'sync_place' { 'sync-place' }
+		'sync_mode' { 'sync-mode' }
 		else { key }
 	}
 }
@@ -492,7 +567,7 @@ fn setting_on(key string) bool {
 		'shows_reading' { s.shows_reading }
 		'show_address_bar' { s.show_address_bar }
 		'space_containers' { s.space_containers }
-		'sync_ftp_tls' { s.sync_ftp_tls }
+		'sync_ftp_tls' { sync_here().ftp_tls }
 		'sync_include_vault' { s.sync_include_vault }
 		'ai_enabled' { s.ai_enabled }
 		'mcp_enabled' { s.mcp_enabled }
@@ -503,12 +578,14 @@ fn setting_on(key string) bool {
 		'calm' { s.calm }
 		'vault_require_https' { s.vault_require_https }
 		'passkey_password' { s.passkey_password }
+		'vault_stay_open' { s.vault_stay_open }
 		else { false }
 	}
 }
 
 fn setting_control(key string) voidptr {
 	s := app.settings
+	p := sync_here()
 	if key.starts_with('ext:') {
 		return ext_controls(key.all_after(':'))
 	}
@@ -537,6 +614,9 @@ fn setting_control(key string) voidptr {
 		}
 		'theme' {
 			picks(key, [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], s.theme)
+		}
+		'skin' {
+			picks(key, [['plain', 'Plain'], ['lamp', 'Lamp'], ['desktop', 'Desktop']], s.skin)
 		}
 		'glass_clear' {
 			picks(key, [['0', 'Tinted'], ['0.5', 'Half'], ['1', 'Clear']], clear_id(s.glass_clear))
@@ -614,7 +694,9 @@ fn setting_control(key string) voidptr {
 				pack(row, locks, false, 0)
 			}
 			if bw.bw_connected {
-				pack(row, act_button('Sign out', on_bw_logout), false, 0)
+				out := act_button('Sign out', on_bw_logout)
+				part_name(out, 'bw-out')
+				pack(row, out, false, 0)
 			}
 			row
 		}
@@ -668,68 +750,121 @@ fn setting_control(key string) voidptr {
 		'pw_path' {
 			ext_entry_line('/full/path/to/your-adapter', 'Use', on_pw_path)
 		}
+		'password_second' {
+			mut all := [['', 'None'], ['bitwarden', 'Bitwarden / Vaultwarden']]
+			all << keeper_apps
+			picks(key, all.filter(it[0] == '' || (it[0] != s.passwords && (s.passwords != 'app' || it[0] != s.password_app))), second_keeper())
+		}
+		'pw_connect' {
+			named_button('pw-connect', 'Connect', on_pw_connect)
+		}
+		'pw_connect_2' {
+			named_button('pw-connect-2', 'Connect', on_pw_connect_2)
+		}
+		'pw_check_2' {
+			act_button('Check', on_pw_check_2)
+		}
 		'pw_check' {
 			act_button('Check', on_pw_check)
 		}
 		'pw_store' {
 			act_button('Open the store', on_pw_store)
 		}
+		'crash_logs' {
+			row := hbox(6)
+			for b in [['Copy', 'crash-copy'], ['Report…', 'crash-report']] {
+				w := act_button(b[0], if b[1] == 'crash-copy' { on_crash_copy } else { on_crash_report })
+				part_name(w, b[1])
+				pack(row, w, false, 0)
+			}
+			row
+		}
 		'pw_show' {
 			act_button('Show', on_show_passwords)
 		}
+		'bring' {
+			bring_buttons()
+		}
+		'marks_in' {
+			marks_buttons()
+		}
+		'marks_out', 'logins_out' {
+			w := act_button('Choose where…', on_take_out)
+			part_name(w, key)
+			set_str(w, c'do', key)
+			w
+		}
+		'sync_place' {
+			mut spots := [][]string{}
+			for n in 0 .. s.sync_more.len + 1 {
+				spots << [n.str(), '${n + 1}. ' + tr((sync_modes.filter(it[0] == s.sync_place(n).mode)[0] or { sync_modes[0] })[1])]
+			}
+			if spots.len < sync_places {
+				spots << [spots.len.str(), 'Add a backup']
+			}
+			picks(key, spots, app.sync_at.str())
+		}
 		'sync_mode' {
-			picks(key, [
-				['off', 'Off'],
-				['folder', 'Folder'],
-				['gdrive', 'Google Drive'],
-				['onedrive', 'OneDrive'],
-				['icloud', 'iCloud+'],
-				['dropbox', 'Dropbox'],
-				['webdav', 'WebDAV'],
-				['sftp', 'SSH / SFTP'],
-				['ftp', 'FTP / FTPS'],
-				['smb', 'SMB'],
-				['nfs', 'NFS'],
-			], s.sync_mode)
+			picks(key, sync_modes, p.mode)
+		}
+		'sync_device_name' {
+			setting_entry(key, s.sync_device_name, 'Linux Laptop')
+		}
+		'sync_secret' {
+			secret_entry(key, 'Password', on_sync_save)
+		}
+		'sync_passphrase' {
+			secret_entry(key, 'Encryption passphrase (min 8 chars)', on_sync_save)
+		}
+		'sync_save' {
+			row := hbox(6)
+			pack(row, named_button('sync-save', 'Save & sync', on_sync_save), false, 0)
+			if app.sync_at <= s.sync_more.len && s.sync_mode != 'off' {
+				gone := act_button(if s.sync_more.len > 0 { 'Remove' } else { 'Reset' }, on_sync_remove)
+				part_name(gone, 'sync-reset')
+				pack(row, gone, false, 0)
+			}
+			row
 		}
 		'sync_folder' {
-			setting_entry(key, s.sync_folder, '/path/to/synced-folder')
+			setting_entry(key, p.folder, '/path/to/synced-folder')
 		}
 		'sync_webdav_url' {
-			setting_entry(key, s.sync_webdav_url, 'https://nas.example.com/dav')
+			setting_entry(key, p.webdav_url, 'https://nas.example.com/dav')
 		}
 		'sync_webdav_user' {
-			setting_entry(key, s.sync_webdav_user, 'Username')
+			setting_entry(key, p.webdav_user, 'Username')
 		}
 		'sync_oauth_client_id' {
-			setting_entry(key, s.sync_oauth_client_id, 'OAuth Client ID (optional if built-in)')
+			b := vbox(6)
+			pack(b, setting_entry(key, p.oauth_client_id, 'OAuth Client ID (optional if built-in)'), false, 0)
+			pack(b, secret_entry('sync_oauth_client_secret', 'OAuth Client Secret (optional, kept private)', on_sync_save), false, 0)
+			pack(b, secret_entry('sync_oauth_token', 'Access token (optional manual override)', on_sync_save), false, 0)
+			b
 		}
 		'sync_oauth_connect' {
 			act_button('Connect account', on_sync_oauth_connect)
 		}
 		'sync_nas_host' {
-			setting_entry(key, s.sync_nas_host, 'nas.local or 192.168.1.10')
+			setting_entry(key, p.nas_host, 'nas.local or 192.168.1.10')
 		}
 		'sync_nas_port' {
-			setting_entry(key, if s.sync_nas_port == 0 { '' } else { '${s.sync_nas_port}' }, 'Port (default: 22 / 21 / 445 / 2049)')
+			setting_entry(key, if p.nas_port == 0 { '' } else { '${p.nas_port}' }, 'Port (default: 22 / 21 / 445 / 2049)')
 		}
 		'sync_nas_user' {
-			setting_entry(key, s.sync_nas_user, 'Username')
+			setting_entry(key, p.nas_user, 'Username')
 		}
 		'sync_nas_share' {
-			setting_entry(key, s.sync_nas_share, 'Share name or NFS export (/volume1/sync)')
+			setting_entry(key, p.nas_share, 'Share name or NFS export (/volume1/sync)')
 		}
 		'sync_nas_path' {
-			setting_entry(key, s.sync_nas_path, 'Remote subfolder or local mount path')
+			setting_entry(key, p.nas_path, 'Remote subfolder or local mount path')
 		}
 		'sync_ssh_key' {
-			setting_entry(key, s.sync_ssh_key, '~/.ssh/id_ed25519 (optional)')
+			setting_entry(key, p.ssh_key, '~/.ssh/id_ed25519 (optional)')
 		}
 		'sync_interval_minutes' {
 			picks(key, [['0', 'Manual'], ['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['60', '60 min']], '${s.sync_interval_minutes}')
-		}
-		'sync_now' {
-			act_button('Sync now', on_sync_now)
 		}
 		'ai_provider' {
 			picks(key, [['ollama', 'Ollama (Local)'], ['gemini', 'Gemini'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['openrouter', 'OpenRouter']], s.ai_provider)
@@ -836,43 +971,35 @@ fn act_button(text string, handler voidptr) voidptr {
 	return b
 }
 
+fn named_button(part string, text string, handler voidptr) voidptr {
+	b := act_button(text, handler)
+	part_name(b, part)
+	return b
+}
+
 fn on_show_passwords(_ voidptr, _ voidptr) {
 	open_panel('passwords')
 }
 
-fn on_sync_oauth_connect(_ voidptr, _ voidptr) {
-	if !core_load() {
-		show_note('Install libantarjala_core.so for encrypted sync')
-		return
-	}
-	req := json2.encode({
-		'op':        'sync_oauth_start'
-		'provider':  app.settings.sync_mode
-		'client_id': app.settings.sync_oauth_client_id
-	})
-	res := core_call(req)
-	obj := json2.decode[json2.Any](res) or { json2.Any('') }.as_map()
-	auth_url := (obj['auth_url'] or { json2.Any('') }).str()
-	if auth_url != '' {
-		show_tab(new_tab(auth_url, false, active_id()))
-		show_note('Waiting for browser authorization…')
-	} else {
-		err := (obj['error'] or { json2.Any('OAuth error') }).str()
-		show_note(err)
-	}
+const keepassxc_how = 'In KeePassXC, turn on Settings › Browser Integration. Then connect here and give this browser a name there, once'
+
+// The second manager, unless it is the one in use.
+fn second_keeper() string {
+	s := app.settings
+	v := s.password_second
+	return if v == s.passwords || (s.passwords == 'app' && v == s.password_app) || s.passwords == 'extension' { '' } else { v }
 }
 
-fn on_sync_now(_ voidptr, _ voidptr) {
-	if !core_load() {
-		show_note('Install libantarjala_core.so for encrypted sync')
-		return
-	}
-	res := core_call('{"op":"sync_now","tabs":[]}')
-	if res.contains('"error"') {
-		show_note('Sync is not configured yet. Set a passphrase in Antarjāla or core.')
-	} else {
-		show_note('Sync complete')
-	}
+fn on_pw_connect(_ voidptr, _ voidptr) {
+	connect_keeper()
+}
+
+fn on_pw_connect_2(_ voidptr, _ voidptr) {
+	keeper_as('second', connect_keeper)
+}
+
+fn on_pw_check_2(_ voidptr, _ voidptr) {
+	keeper_as('second', check_keeper)
 }
 
 fn on_pw_check(_ voidptr, _ voidptr) {
@@ -897,11 +1024,29 @@ fn on_pw_path(_ voidptr, e voidptr) {
 	}
 }
 
+const sync_modes = [['off', 'Off'], ['folder', 'Folder'], ['gdrive', 'Google Drive'], ['onedrive', 'OneDrive'], ['icloud', 'iCloud+'],
+	['dropbox', 'Dropbox'], ['webdav', 'WebDAV'], ['sftp', 'SSH / SFTP'], ['ftp', 'FTP / FTPS'], ['smb', 'SMB'], ['nfs', 'NFS']]
+
+// How this place stands.
+fn sync_line(st SyncStatus, p SyncPlace) string {
+	at := st.places[app.sync_at] or { PlaceStatus{} }
+	return if app.sync_say != '' {
+		app.sync_say
+	} else if p == app.settings.sync_place(app.sync_at) && at.last_sync > 0 {
+		fill('Last copied here {when}', {'when': ago(at.last_sync)})
+	} else if p == app.settings.sync_place(app.sync_at) && p.mode != 'off' {
+		'' // saved, never reached: the row above says why
+	} else {
+		'Nothing is copied here until you save'
+	}
+}
+
 fn setting_entry(key string, text string, hint string) voidptr {
 	e := C.gtk_entry_new()
 	C.gtk_entry_set_text(e, cs(text))
 	C.gtk_entry_set_placeholder_text(e, cs(tr(hint)))
 	set_str(e, c'key', key)
+	part_name(e, key)
 	connect(e, 'changed', on_setting_text, unsafe { nil })
 	return e
 }

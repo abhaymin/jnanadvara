@@ -47,6 +47,7 @@ mut:
 	engine           string = 'google'
 	custom_engine    string
 	theme            string = 'system'
+	skin             string = 'plain'
 	layout           string = 'side'
 	folded           bool
 	side_width       int  = 232
@@ -80,6 +81,8 @@ mut:
 	// The app, for 'app': one of keeper_apps by name, or the full path of your own adapter.
 	// Set only from Settings: it is a command the browser runs.
 	password_app            string = 'rbw'
+	// Where to look when the one above has nothing: 'bitwarden', one of keeper_apps by name, or ''. The browser's own always comes after it.
+	password_second         string
 	password_saving         string = 'save'
 	gen_mode                string = 'password'
 	gen_length              int    = 20
@@ -97,6 +100,7 @@ mut:
 	vault_clipboard_seconds u32    = 30
 	vault_require_https     bool   = true
 	passkey_password        bool   = true
+	vault_stay_open         bool
 	bitwarden_server        string = 'https://vault.bitwarden.com'
 	bitwarden_email         string
 	bitwarden_ca_pem        string
@@ -115,6 +119,7 @@ mut:
 	sync_nas_path           string
 	sync_ssh_key            string
 	sync_ftp_tls            bool   = true
+	sync_more               []SyncPlace // the second and third place (syncing.v)
 	sync_interval_minutes   u32    = 15
 	sync_include_vault      bool
 	sync_device_name        string
@@ -298,52 +303,5 @@ fn remember(mut history []Visit, url string, title string, at u64) {
 	history.insert(0, Visit{url, title, visits, at})
 	if history.len > 5000 {
 		history.trim(5000)
-	}
-}
-
-// Chrome-family bookmarks (Chrome, Chromium, Brave, Edge, Vivaldi) on this machine.
-fn chrome_bookmarks() map[string][]Bookmark {
-	places := {
-		'Chrome':   '.config/google-chrome/Default/Bookmarks'
-		'Chromium': '.config/chromium/Default/Bookmarks'
-		'Brave':    '.config/BraveSoftware/Brave-Browser/Default/Bookmarks'
-		'Edge':     '.config/microsoft-edge/Default/Bookmarks'
-		'Vivaldi':  '.config/vivaldi/Default/Bookmarks'
-	}
-	mut found := map[string][]Bookmark{}
-	for name, path in places {
-		text := os.read_file(os.join_path(os.home_dir(), path)) or { continue }
-		marks := chrome_marks(text)
-		found[name] = marks
-	}
-	return found
-}
-
-fn chrome_marks(text string) []Bookmark {
-	json := json2.decode[json2.Any](text) or { return []Bookmark{} }
-	mut out := []Bookmark{}
-	roots := json.as_map()['roots'] or { return out }
-	for _, root in roots.as_map() {
-		walk(root, '', mut out)
-	}
-	return out
-}
-
-fn field_str(m map[string]json2.Any, key string) string {
-	v := m[key] or { return '' }
-	return v.str()
-}
-
-fn walk(node json2.Any, folder string, mut out []Bookmark) {
-	m := node.as_map()
-	name := field_str(m, 'name')
-	if field_str(m, 'type') == 'url' {
-		out << Bookmark{field_str(m, 'url'), name, folder}
-		return
-	}
-	inner := if folder == '' { name } else { folder + '/' + name }
-	children := m['children'] or { return }
-	for child in children.as_array() {
-		walk(child, inner, mut out)
 	}
 }

@@ -38,7 +38,7 @@ fn test_find_a_setting() {
 	title, general := settings_shown(all, 'general', '')
 	assert title == 'General'
 	assert general.map(it.title) == ['Search engine', 'Site keywords', 'Language', 'Translate pages to',
-		'Peek at links']
+		'Bring in bookmarks', 'Save bookmarks to a file', 'Peek at links']
 	found, hits := settings_shown(all, 'general', '  SLEEP ')
 	assert found == 'Settings matching “sleep”'
 	assert hits.map(it.title) == ['Put tabs to sleep after', 'Keep selected sites awake']
@@ -63,4 +63,5 @@ fn test_find_a_setting() {
 	ids := sections.map(it.id)
 	assert all.all(it.section in ids)
 	assert all.filter(it.section == 'about').map(it.title).contains('The idea')
+	assert all.filter(it.section == 'about')[0].title.starts_with('Jñānadvāra ${mcp_server_version}')
 }

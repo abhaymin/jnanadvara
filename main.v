@@ -27,9 +27,11 @@ fn main() {
 	// WM_CLASS jnanadvara.jnanadvara, as jnanadvara.desktop's StartupWMClass says.
 	C.g_set_prgname(c'jnanadvara')
 	C.gtk_init(unsafe { nil }, unsafe { nil })
+	C.search_hints()
 	C.gdk_set_program_class(c'jnanadvara')
 	set_icons()
 	build()
+	started()
 	ipc_start_server()
 	mcp_start_server()
 	selftest_start()

@@ -78,6 +78,7 @@ fn press(ev &C.GdkEventKey) bool {
 			`c` { copy_address(id) }
 			`v` { paste_and_go() }
 			`j` { open_panel('downloads') }
+			`o` { open_panel('bookmarks') }
 			`g` { find_step(false) }
 			`i` {
 				inspect(id)

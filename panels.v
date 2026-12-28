@@ -149,6 +149,8 @@ fn open_panel(which string) {
 		close_panel()
 		return
 	}
+	// The card stands where find is.
+	close_find()
 	app.panel_open = which
 	C.gtk_widget_hide(app.field)
 	sync_split_blank_prompts()
@@ -191,16 +193,8 @@ fn on_clear_history(_ voidptr, _ voidptr) {
 fn bookmarks_panel() {
 	panel_head('Bookmarks')
 	panel_list('Search bookmarks')
-	imports := hbox(6)
-	for name, marks in chrome_bookmarks() {
-		if marks.len == 0 {
-			continue
-		}
-		b := flat_button(fill('Bring in from {name} ({n})', {'name': name, 'n': marks.len.str()}))
-		set_str(b, c'name', name)
-		connect(b, 'clicked', on_import, unsafe { nil })
-		pack(imports, b, false, 0)
-	}
+	app.near = nearby()
+	imports := marks_buttons()
 	pack(app.panel, imports, false, 0)
 }
 
@@ -211,6 +205,7 @@ fn fill_bookmarks(text string) {
 		r := list_line(if m.title == '' { m.url } else { m.title }, sub, [del])
 		set_str(r, c'url', m.url)
 		set_str(del, c'url', m.url)
+		part_name(del, 'bm-delete')
 		connect(del, 'clicked', on_bookmark_delete, unsafe { nil })
 	}
 }
@@ -218,27 +213,9 @@ fn fill_bookmarks(text string) {
 fn on_bookmark_delete(b voidptr, _ voidptr) {
 	url := get_str(b, c'url')
 	app.bookmarks = app.bookmarks.filter(it.url != url)
+	sync_gone('url', url)
 	save_soon()
 	C.gtk_widget_destroy(row_of(b))
-}
-
-fn on_import(b voidptr, _ voidptr) {
-	name := get_str(b, c'name')
-	marks := chrome_bookmarks()[name] or { return }
-	mut added := 0
-	for m in marks {
-		if !app.bookmarks.any(it.url == m.url) {
-			app.bookmarks << Bookmark{
-				url:    m.url
-				title:  m.title
-				folder: if m.folder == '' { name } else { '${name}/${m.folder}' }
-			}
-			added++
-		}
-	}
-	save_soon()
-	close_panel()
-	show_note(fill('Brought in {n} bookmarks from {name}', {'n': added.str(), 'name': name}))
 }
 
 fn toggle_bookmark(id u64) {
@@ -254,6 +231,7 @@ fn toggle_bookmark(id u64) {
 		}
 	} else {
 		app.bookmarks = app.bookmarks.filter(it.url != t.url)
+		sync_gone('url', t.url)
 	}
 	save_soon()
 	show_note(if added { 'Bookmarked' } else { 'Bookmark removed' })
@@ -261,6 +239,10 @@ fn toggle_bookmark(id u64) {
 
 fn on_dl_door(_ voidptr, _ voidptr) {
 	open_panel('downloads')
+}
+
+fn on_bm_door(_ voidptr, _ voidptr) {
+	open_panel('bookmarks')
 }
 
 fn on_pw_door(_ voidptr, _ voidptr) {
@@ -373,6 +355,7 @@ fn on_keyword_add(_ voidptr, _ voidptr) {
 fn on_keyword_delete(b voidptr, _ voidptr) {
 	word := get_str(b, c'word')
 	app.settings.keywords = app.settings.keywords.filter(it.keyword != word)
+	sync_gone('keyword', word)
 	fill_keywords()
 	save_soon()
 }
@@ -397,6 +380,8 @@ fn settings_changed() {
 	tune_all()
 	paint_wall()
 	paint_tiles()
+	// The colours decide whether there is a doorway, and where the field stands with it.
+	place_field()
 	mcp_sync_server()
 	save_soon()
 }
@@ -409,6 +394,7 @@ fn set_setting(key string, v string) {
 		'custom_engine' { app.settings.custom_engine = v }
 		'translate_to' { app.settings.translate_to = v }
 		'theme' { app.settings.theme = v }
+		'skin' { app.settings.skin = v }
 		'dusk' { app.settings.dusk = on }
 		'wall' { app.settings.wall = v }
 		'wall_value' { app.settings.wall_value = v }
@@ -428,18 +414,12 @@ fn set_setting(key string, v string) {
 		'side_compact' { app.settings.side_compact = on }
 		'show_address_bar' { app.settings.show_address_bar = on }
 		'space_containers' { app.settings.space_containers = on }
-		'sync_mode' { app.settings.sync_mode = v }
-		'sync_folder' { app.settings.sync_folder = v.trim_space() }
-		'sync_webdav_url' { app.settings.sync_webdav_url = v.trim_space().trim_right('/') }
-		'sync_webdav_user' { app.settings.sync_webdav_user = v.trim_space() }
-		'sync_oauth_client_id' { app.settings.sync_oauth_client_id = v.trim_space() }
-		'sync_nas_host' { app.settings.sync_nas_host = v.trim_space() }
-		'sync_nas_port' { app.settings.sync_nas_port = if v.trim_space().is_int() { v.trim_space().u16() } else { 0 } }
-		'sync_nas_user' { app.settings.sync_nas_user = v.trim_space() }
-		'sync_nas_share' { app.settings.sync_nas_share = v.trim_space() }
-		'sync_nas_path' { app.settings.sync_nas_path = v.trim_space() }
-		'sync_ssh_key' { app.settings.sync_ssh_key = v.trim_space() }
-		'sync_ftp_tls' { app.settings.sync_ftp_tls = on }
+		'sync_place' { sync_show(v.int()) }
+		'sync_mode' { sync_mode_pick(v) }
+		'sync_folder', 'sync_webdav_url', 'sync_webdav_user', 'sync_oauth_client_id', 'sync_nas_host', 'sync_nas_port', 'sync_nas_user', 'sync_nas_share', 'sync_nas_path', 'sync_ssh_key', 'sync_ftp_tls' {
+			sync_change(key, v)
+		}
+		'sync_device_name' { app.settings.sync_device_name = v.trim_space() }
 		'sync_interval_minutes' { app.settings.sync_interval_minutes = if v.is_int() { v.u32() } else { 15 } }
 		'sync_include_vault' { app.settings.sync_include_vault = on }
 		'ai_enabled' { app.settings.ai_enabled = on }
@@ -458,6 +438,10 @@ fn set_setting(key string, v string) {
 		'vault_lock_minutes' { app.settings.vault_lock_minutes = if v.is_int() { v.u32() } else { 15 } }
 		'vault_clipboard_seconds' { app.settings.vault_clipboard_seconds = if v.is_int() { v.u32() } else { 30 } }
 		'vault_require_https' { app.settings.vault_require_https = on }
+		'vault_stay_open' {
+			app.settings.vault_stay_open = on
+			passkey_keep_key()
+		}
 		'passkey_password' {
 			app.settings.passkey_password = on
 			passkey_keep_key()
@@ -478,6 +462,10 @@ fn set_setting(key string, v string) {
 			if app.offer_do != unsafe { nil } {
 				hide_offer()
 			}
+		}
+		'password_second' {
+			app.settings.password_second = if v == 'bitwarden' || keeper_apps.any(it[0] == v) { v } else { '' }
+			passkey_keep_key()
 		}
 		// Only the ones that come with the browser: your own adapter is set by its box alone.
 		'password_app' {
@@ -554,6 +542,11 @@ fn on_find_done(_ voidptr, _ voidptr) {
 }
 
 fn open_find() {
+	// A blank tab and the app's own pages have nothing it could look in.
+	t := tab(active_id()) or { return }
+	if t.url == '' || own_url(t.url) {
+		return
+	}
 	reveal(app.find)
 	C.gtk_widget_grab_focus(app.find_entry)
 	C.gtk_editable_select_region(app.find_entry, 0, -1)

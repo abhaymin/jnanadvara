@@ -7,9 +7,11 @@ rm -rf "$R"; mkdir -p "$R/home"
 echo '{"space":0,"spaces":[{"name":"Home","active":1,"tabs":[{"url":"","title":""}]}]}' > "$R/home/session.json"
 echo '{"theme":"light","shield":false}' > "$R/home/settings.json"
 D=$(cd "$(dirname "$0")" && pwd)
-T=$D/${TEST:-full}.test
-[ -f "$T" ] || T=$D/../../../antarjala/tools/selftest/${TEST:-full}.test
 export LC_ALL=C.UTF-8; unset LANGUAGE # the scripts' names and labels are English
+# "TEST=one two": the browser is closed after the first and started again in the same profile for the second.
+for N in ${TEST:-full}; do
+T=$D/$N.test
+[ -f "$T" ] || T=$D/../../../antarjala/tools/selftest/$N.test
 SEARCH_HOME="$R/home" SEARCH_TEST="$T" timeout 240 "$B" 2>"$R/err.log" | while IFS= read -r line; do
   echo "$line"
   case "$line" in MARK*)
@@ -23,4 +25,6 @@ SEARCH_HOME="$R/home" SEARCH_TEST="$T" timeout 240 "$B" 2>"$R/err.log" | while I
     [ -n "$ID" ] && timeout 10 import -window "$ID" "$R/w.png" && convert "$R/w.png" $C "$R/$n.png";;
   esac
 done
-cp "$R/home/test-report.txt" "$R/report.txt" 2>/dev/null; rm -f "$R/w.png"
+cat "$R/home/test-report.txt" >> "$R/report.txt" 2>/dev/null
+done
+rm -f "$R/w.png"
