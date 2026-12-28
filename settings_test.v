@@ -37,8 +37,12 @@ fn test_find_a_setting() {
 	all := setting_entries(Settings{}, 'Home')
 	title, general := settings_shown(all, 'general', '')
 	assert title == 'General'
-	assert general.map(it.title) == ['Search engine', 'Site keywords', 'Language', 'Translate pages to',
-		'Bring in bookmarks', 'Save bookmarks to a file', 'Peek at links']
+	// Moving bookmarks is the core's work: without it, no rows for it.
+	moving := if core_available() { ['Bring in bookmarks', 'Save bookmarks to a file'] } else { []string{} }
+	mut rows := ['Search engine', 'Site keywords', 'Language', 'Translate pages to']
+	rows << moving
+	rows << 'Peek at links'
+	assert general.map(it.title) == rows
 	found, hits := settings_shown(all, 'general', '  SLEEP ')
 	assert found == 'Settings matching “sleep”'
 	assert hits.map(it.title) == ['Put tabs to sleep after', 'Keep selected sites awake']

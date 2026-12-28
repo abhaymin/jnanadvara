@@ -72,6 +72,7 @@ fn C.g_free(p voidptr)
 fn C.gtk_file_chooser_native_new(title &char, parent voidptr, action int, accept &char, cancel &char) voidptr
 fn C.gtk_native_dialog_run(d voidptr) int
 fn C.gtk_file_chooser_set_current_name(d voidptr, name &char)
+fn C.gtk_file_chooser_set_current_folder(d voidptr, path &char) int
 fn C.gtk_file_chooser_set_do_overwrite_confirmation(d voidptr, on int)
 fn C.gtk_file_chooser_get_filename(d voidptr) voidptr
 fn C.g_strdup(s &char) &char
@@ -418,6 +419,7 @@ fn C.webkit_find_controller_search_finish(f voidptr)
 fn C.webkit_download_set_destination(d voidptr, uri &char)
 fn C.webkit_download_get_destination(d voidptr) &char
 fn C.webkit_download_cancel(d voidptr)
+fn C.webkit_download_set_allow_overwrite(d voidptr, on int)
 fn C.webkit_download_get_estimated_progress(d voidptr) f64
 fn C.webkit_download_get_request(d voidptr) voidptr
 fn C.webkit_download_get_response(d voidptr) voidptr

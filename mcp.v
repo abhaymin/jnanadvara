@@ -1044,9 +1044,9 @@ fn mcp_dispatch_tool(tool string, args map[string]json2.Any, done fn (bool, stri
 			if fname == '' || fname == '.' || fname == '/' {
 				fname = 'download-${now()}'
 			}
-			dl_dir := os.join_path(os.home_dir(), 'Downloads')
+			dl_dir := downloads_dir()
 			os.mkdir_all(dl_dir) or {}
-			dest := os.join_path(dl_dir, fname)
+			dest := free_path(dl_dir, fname)
 			reply := chan string{cap: 1}
 			spawn fn (url string, dest string, reply chan string) {
 				resp := http.get(url) or {

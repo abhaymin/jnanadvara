@@ -48,3 +48,18 @@ fn scan_label(code int) string {
 		else { 'Scan unavailable' }
 	}
 }
+
+fn downloads_in(chosen string, usual string) string {
+	return if os.is_abs_path(chosen) && os.is_dir(chosen) { chosen } else { usual }
+}
+
+// A name in that folder that no file has.
+fn free_path(dir string, name string) string {
+	ext := os.file_ext(name)
+	stem := name[..name.len - ext.len]
+	mut path := os.join_path(dir, name)
+	for n := 1; os.exists(path); n++ {
+		path = os.join_path(dir, '${stem} (${n})${ext}')
+	}
+	return path
+}

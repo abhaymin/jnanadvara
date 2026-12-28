@@ -42,6 +42,30 @@ fn now() u64 {
 	return u64(time.now().unix())
 }
 
+// One of the places sync goes to (syncing.v).
+struct SyncPlace {
+mut:
+	mode            string = 'off'
+	folder          string
+	webdav_url      string
+	webdav_user     string
+	oauth_client_id string
+	nas_host        string
+	nas_port        u16
+	nas_user        string
+	nas_share       string
+	nas_path        string
+	ssh_key         string
+	ftp_tls         bool = true
+}
+
+fn (s &Settings) sync_place(n int) SyncPlace {
+	if n > 0 {
+		return s.sync_more[n - 1] or { SyncPlace{} }
+	}
+	return SyncPlace{s.sync_mode, s.sync_folder, s.sync_webdav_url, s.sync_webdav_user, s.sync_oauth_client_id, s.sync_nas_host, s.sync_nas_port, s.sync_nas_user, s.sync_nas_share, s.sync_nas_path, s.sync_ssh_key, s.sync_ftp_tls}
+}
+
 struct Settings {
 mut:
 	engine           string = 'google'
@@ -54,6 +78,9 @@ mut:
 	shield           bool = true
 	shield_paused    []string
 	language         string // a code, "en", or '' for the desktop's
+	download_folder  string // where downloads go: a full path, or '' for the desktop's own. Set only from Settings
+	download_ask     bool   // each asks for its place and name first
+	download_forget  bool   // the list of finished ones goes when the browser closes; the files stay
 	keep_awake       bool
 	awake_sites      []string
 	dusk             bool
@@ -274,13 +301,14 @@ fn unfinished_downloads(downloads []Download) []Download {
 	return downloads.filter(!it.done)
 }
 
-fn downloads_for_disk(downloads []Download) []Download {
-	return downloads.filter(!it.private)
+// With `forget`, only those that didn't finish.
+fn downloads_for_disk(downloads []Download, forget bool) []Download {
+	return downloads.filter(!it.private && !(forget && it.done))
 }
 
 fn load_downloads() []Download {
 	downloads := json2.decode[[]Download](read_file('downloads.json')) or { []Download{} }
-	return downloads_for_disk(downloads)
+	return downloads_for_disk(downloads, false)
 }
 
 fn load_accounts() []Account {

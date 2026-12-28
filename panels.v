@@ -401,6 +401,8 @@ fn set_setting(key string, v string) {
 		'layout' { app.settings.layout = v }
 		'language' { app.settings.language = v }
 		'shows_reading' { app.settings.shows_reading = on }
+		'download_ask' { app.settings.download_ask = on }
+		'download_forget' { app.settings.download_forget = v == 'quit' }
 		'keep_awake' { app.settings.keep_awake = on }
 		'sleep_minutes' { app.settings.sleep_minutes = if v.is_int() { v.u32() } else { 30 } }
 		'shield' { app.settings.shield = on }
@@ -865,9 +867,36 @@ fn on_download_started(context voidptr, d voidptr, _ voidptr) {
 	connect(d, 'failed', on_download_failed, unsafe { nil })
 }
 
+// Where downloads go: the folder chosen in Settings while it is there (a drive may be unplugged), else the desktop's.
 fn downloads_dir() string {
+	return downloads_in(app.settings.download_folder, desktop_downloads())
+}
+
+fn desktop_downloads() string {
 	dir := vstr(C.g_get_user_special_dir(C.G_USER_DIRECTORY_DOWNLOAD))
 	return if dir == '' { os.home_dir() } else { dir }
+}
+
+fn on_choose_downloads(_ voidptr, _ voidptr) {
+	if folder := ask_folder('Save files to', downloads_dir()) {
+		downloads_to(folder)
+	}
+}
+
+fn on_usual_downloads(_ voidptr, _ voidptr) {
+	downloads_to('')
+}
+
+fn downloads_to(folder string) {
+	// The usual folder, chosen, is no choice of its own: it follows the desktop's.
+	app.settings.download_folder = if folder == desktop_downloads() { '' } else { folder }
+	save_soon()
+	settings_soon()
+	downloads_soon()
+}
+
+fn on_dl_settings(_ voidptr, _ voidptr) {
+	open_settings_at('downloads')
 }
 
 fn download_url(d voidptr) string {
@@ -876,14 +905,24 @@ fn download_url(d voidptr) string {
 }
 
 fn on_decide_destination(d voidptr, suggested &char, data voidptr) int {
-	dir := downloads_dir()
 	given := os.file_name(vstr(suggested))
-	name := if given == '' { 'download' } else { given }
-	ext := os.file_ext(name)
-	stem := name[..name.len - ext.len]
-	mut path := os.join_path(dir, name)
-	for n := 1; os.exists(path); n++ {
-		path = os.join_path(dir, '${stem} (${n})${ext}')
+	mut name := if given == '' { 'download' } else { given }
+	mut path := free_path(downloads_dir(), name)
+	if app.settings.download_ask {
+		if asked := ask_place(path) {
+			path = asked
+			// Chosen over one still coming, it goes beside it; over another file, the window has asked.
+			if app.dl.coming.any(it.path == path) {
+				path = free_path(os.dir(path), os.file_name(path))
+			}
+			app.downloads = app.downloads.filter(it.path != path)
+			name = os.file_name(path)
+			C.webkit_download_set_allow_overwrite(d, 1)
+		} else {
+			C.g_object_set_data(d, c'dropped', d)
+			C.webkit_download_cancel(d)
+			return 1
+		}
 	}
 	C.webkit_download_set_destination(d, cs(local_uri(path)))
 	app.dl.coming << &Coming{
@@ -916,6 +955,9 @@ fn on_received_data(d voidptr, _ u64, _ voidptr) {
 }
 
 fn on_download_finished(d voidptr, data voidptr) {
+	if C.g_object_get_data(d, c'dropped') != unsafe { nil } {
+		return // Cancel, where it asked for its place
+	}
 	private := num(data) != 0
 	path := download_path(d)
 	response := C.webkit_download_get_response(d)
@@ -942,6 +984,9 @@ fn on_pill_done(_ voidptr) int {
 }
 
 fn on_download_failed(d voidptr, err &C.GError, _ voidptr) {
+	if C.g_object_get_data(d, c'dropped') != unsafe { nil } {
+		return
+	}
 	if mut c := coming_of(d) {
 		if c.failed {
 			return // cancelled in Downloads

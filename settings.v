@@ -20,6 +20,7 @@ const sections = [
 	Section{'appearance', 'Appearance', 'pen', false},
 	Section{'tabs', 'Tabs', 'tabs', false},
 	Section{'browsing', 'Browsing', 'globe', false},
+	Section{'downloads', 'Downloads', 'download', false},
 	Section{'privacy', 'Privacy', 'shield', true},
 	Section{'passwords', 'Passwords', 'key', false},
 	Section{'sync', 'Sync', 'cloud', false},
@@ -118,6 +119,17 @@ fn setting_entries(s Settings, spaces string) []SettingEntry {
 	out << SettingEntry{'browsing', 'Memory', 'Keep selected sites awake', 'Sites you mark under their address never sleep', 'keep_awake', false}
 	out << SettingEntry{'browsing', 'Spaces', "This space's name", fill('Spaces: {names}. Switch with {keys}', {'names': spaces, 'keys': 'Alt+1–9'}), 'space_name', true}
 	out << SettingEntry{'browsing', 'Spaces', 'Separate cookies per space', 'Keep Work and Personal sign-ins isolated in each space', 'space_containers', false}
+
+	usual := desktop_downloads()
+	folder := downloads_in(s.download_folder, usual)
+	goes := if s.download_folder in ['', folder] {
+		fill('Files you download go to {folder}', {'folder': folder})
+	} else {
+		fill("{folder} isn't there now, so files go to {other}", {'folder': s.download_folder, 'other': folder})
+	}
+	out << SettingEntry{'downloads', 'Downloads', 'Save files to', goes, 'download_folder', true}
+	out << SettingEntry{'downloads', 'Downloads', 'Ask where to save each file', 'You pick the place and name for every download. Files an agent downloads go to the folder above', 'download_ask', false}
+	out << SettingEntry{'downloads', 'Downloads', 'Keep the list of downloads', 'Only the list is cleared. The files stay where they are', 'download_forget', true}
 
 	paused_on := if s.shield_paused.len == 0 { tr('none') } else { s.shield_paused.join(', ') }
 	out << SettingEntry{'privacy', 'Blocking', 'Block ads and trackers', fill('Paused on: {sites}. Pause it for a site under its address ({keys})', {'sites': paused_on, 'keys': 'Ctrl+L'}), 'shield', false}
@@ -541,6 +553,8 @@ fn part_id(key string) string {
 		'passkey_password' { 'set-passkey-password' }
 		'vault_stay_open' { 'set-stay-open' }
 		'keep_awake' { 'set-awake' }
+		'download_ask' { 'set-dl-ask' }
+		'download_forget' { 'dl-list' }
 		'peek', 'glass', 'dusk', 'tiles', 'shield', 'easy_read', 'calm', 'vault_require_https' { 'set-${key}' }
 		'where' { 'layout' }
 		'page_card' { 'page' }
@@ -573,6 +587,7 @@ fn setting_on(key string) bool {
 		'mcp_enabled' { s.mcp_enabled }
 		'mcp_allow_interact' { s.mcp_allow_interact }
 		'keep_awake' { s.keep_awake }
+		'download_ask' { s.download_ask }
 		'shield' { s.shield }
 		'easy_read' { s.easy_read }
 		'calm' { s.calm }
@@ -793,6 +808,17 @@ fn setting_control(key string) voidptr {
 			part_name(w, key)
 			set_str(w, c'do', key)
 			w
+		}
+		'download_folder' {
+			row := hbox(6)
+			pack(row, named_button('dl-choose', 'Choose folder…', on_choose_downloads), false, 0)
+			if s.download_folder != '' {
+				pack(row, named_button('dl-usual', 'Use the usual folder', on_usual_downloads), false, 0)
+			}
+			row
+		}
+		'download_forget' {
+			picks(key, [['keep', 'Until I clear it'], ['quit', 'Until I close the browser']], if s.download_forget { 'quit' } else { 'keep' })
 		}
 		'sync_place' {
 			mut spots := [][]string{}

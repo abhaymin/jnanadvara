@@ -209,6 +209,18 @@ fn test_step() {
 		'marksin' {
 			marks_read(rest)
 		}
+		// savein <folder>: chosen in Settings, as its window would answer. saveas <path|cancel>: where the next ones go.
+		'savein' {
+			os.mkdir_all(rest) or {}
+			downloads_to(rest)
+		}
+		'saveas' {
+			app.save_answer = rest
+		}
+		'drop' {
+			os.rmdir(rest) or {}
+			settings_soon()
+		}
 		'marksout', 'loginsout' {
 			file_out(verb == 'loginsout', rest)
 		}
@@ -497,6 +509,15 @@ fn test_expect(line string, what string, want string, id u64) {
 		}
 		'tabs' {
 			ok, got = s.tabs.len.str() == want, s.tabs.len.str()
+		}
+		'file' {
+			ok = os.is_file(want)
+		}
+		'nofile' {
+			ok = !os.exists(want)
+		}
+		'listed' {
+			ok, got = app.downloads.len.str() == want, app.downloads.len.str()
 		}
 		// How many tabs have their page.
 		'awake' {

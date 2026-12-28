@@ -8,29 +8,6 @@ import os
 // How many places sync can go to at once.
 const sync_places = 3
 
-struct SyncPlace {
-mut:
-	mode            string = 'off'
-	folder          string
-	webdav_url      string
-	webdav_user     string
-	oauth_client_id string
-	nas_host        string
-	nas_port        u16
-	nas_user        string
-	nas_share       string
-	nas_path        string
-	ssh_key         string
-	ftp_tls         bool = true
-}
-
-fn (s &Settings) sync_place(n int) SyncPlace {
-	if n > 0 {
-		return s.sync_more[n - 1] or { SyncPlace{} }
-	}
-	return SyncPlace{s.sync_mode, s.sync_folder, s.sync_webdav_url, s.sync_webdav_user, s.sync_oauth_client_id, s.sync_nas_host, s.sync_nas_port, s.sync_nas_user, s.sync_nas_share, s.sync_nas_path, s.sync_ssh_key, s.sync_ftp_tls}
-}
-
 // The place Settings shows, with what is typed for it and not saved yet.
 fn sync_here() SyncPlace {
 	return app.sync_draft or { app.settings.sync_place(app.sync_at) }
@@ -278,7 +255,7 @@ fn place_away(n int, why string) string {
 
 fn maybe_auto_sync() {
 	mins := app.settings.sync_interval_minutes
-	if os.getenv('SEARCH_TEST') != '' || mins == 0 || app.settings.sync_mode == 'off' || !core_available() {
+	if os.getenv('SEARCH_TEST') != '' || mins == 0 || !core_available() {
 		return
 	}
 	if now() - app.sync_last < u64(mins) * 60 || !sync_status().configured {
@@ -574,12 +551,34 @@ fn marks_add(from string, marks []Bookmark) {
 
 // The desktop's own file window: one to open, or, with a name to start from, where to save.
 fn ask_file(title string, name string) ?string {
-	pick := C.gtk_file_chooser_native_new(cs(tr(title)), app.window, if name == '' { 0 } else { 1 }, unsafe { nil }, unsafe { nil })
+	return ask_path(title, name, '', if name == '' { 0 } else { 1 })
+}
+
+fn ask_folder(title string, at string) ?string {
+	return ask_path(title, '', at, 2)
+}
+
+// Where a download should go. The self-test answers in place of the window.
+fn ask_place(path string) ?string {
+	if app.save_answer != '' {
+		return if app.save_answer == 'cancel' { none } else { app.save_answer }
+	}
+	return ask_path('Save files to', os.file_name(path), os.dir(path), 1)
+}
+
+// `kind` is GTK's: 0 opens a file, 1 saves one, 2 chooses a folder.
+fn ask_path(title string, name string, at string, kind int) ?string {
+	pick := C.gtk_file_chooser_native_new(cs(tr(title)), app.window, kind, unsafe { nil }, unsafe { nil })
+	if at != '' {
+		C.gtk_file_chooser_set_current_folder(pick, cs(at))
+	}
 	if name != '' {
 		C.gtk_file_chooser_set_current_name(pick, cs(name))
 		C.gtk_file_chooser_set_do_overwrite_confirmation(pick, 1)
 	}
+	app.asking++
 	got := if C.gtk_native_dialog_run(pick) == -3 { C.gtk_file_chooser_get_filename(pick) } else { unsafe { nil } }
+	app.asking--
 	C.g_object_unref(pick)
 	if got == unsafe { nil } {
 		return none

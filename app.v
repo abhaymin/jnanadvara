@@ -294,6 +294,8 @@ mut:
 	set_nav         voidptr
 	set_body        voidptr
 	set_find        voidptr
+	asking      int // the file windows open now
+	save_answer string // the self-test's answer to where a download goes: a path, or 'cancel'
 	set_section     string
 	core            CoreLib
 	set_soon        bool
@@ -976,6 +978,11 @@ fn on_delete(_ voidptr, _ voidptr, _ voidptr) int {
 }
 
 fn on_destroy(_ voidptr, _ voidptr) {
+	// A file window still open waits in a loop of its own, and the process with it.
+	// All is saved by now (on_delete), and GTK aborts when a portal's window is closed from here.
+	if app.asking > 0 {
+		exit(0)
+	}
 	C.gtk_main_quit()
 }
 
@@ -1111,7 +1118,7 @@ fn save_now() {
 	save('closed-tabs.json', closed_for_disk(app.closed))
 	save('bookmarks.json', app.bookmarks)
 	save('hidden.json', app.hidden)
-	save('downloads.json', downloads_for_disk(app.downloads))
+	save('downloads.json', downloads_for_disk(app.downloads, app.settings.download_forget))
 }
 
 fn on_any_press(_ voidptr, _ int, _ f64, _ f64, _ voidptr) {
