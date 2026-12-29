@@ -39,7 +39,9 @@ fn forget_password(h string, user string) {
 
 struct FormSaid {
 	kind  string
+	by    string // whose list it was: '' the manager in use, 'second' or 'own'
 	user  string
+	id    string // which login, where the row says it
 	pass  string
 	mode  string
 	auto  bool
@@ -160,6 +162,7 @@ fn core_do(req string, then fn (out string, fail string)) {
 	}
 	core_open()
 	job_start('', &Job{
+		by:    app.vault_by
 		input: req
 		then:  then
 	})
@@ -320,6 +323,7 @@ fn bw_said(out string, fail string, done string) {
 // What an adapter is asked, as the core is asked it.
 struct BwAsk {
 	op   string
+	keeper string = 'bitwarden'
 	id   string
 	url  string
 	name string
@@ -343,6 +347,7 @@ struct BwItem {
 	user     string
 	uris     []string
 	has_totp bool
+	on       string // the address it is saved for, where that is another of the site's than the page's own
 }
 
 // The core's answer, as an adapter gives it: what it says, or why not.
@@ -363,6 +368,7 @@ fn bw_answer(args []string, out string) (string, string) {
 				user:     jstr(jat(it, 'user'))
 				uris:     [args[1]]
 				has_totp: jbool(jat(it, 'has_totp')) or { false }
+				on:       jstr(jat(it, 'on'))
 			})), ''
 		}
 		'get' { jstr(jat(all, 'pass')), '' }
@@ -391,23 +397,93 @@ fn on_bw_logout(_ voidptr, _ voidptr) {
 	}
 }
 
-// The adapters that come with the browser: name, what Settings calls it. 1Password's and KeePassXC's wait
-// in shared/keepers until they have been run against the real programs.
-const keeper_apps = [['rbw', 'Bitwarden'], ['pass', 'pass']]
+// The password apps the browser knows: name, what Settings calls it. KeePassXC's adapter is in the core.
+// 1Password's waits in shared/keepers until it has been run against the real program.
+const keeper_apps = [['keepassxc', 'KeePassXC'], ['rbw', 'Bitwarden (rbw)'], ['pass', 'pass']]
 const keeper_rbw = $embed_file('shared/keepers/rbw.sh').to_string()
 const keeper_pass = $embed_file('shared/keepers/pass.sh').to_string()
+
+// One manager is in use; two more are looked in only when their row in the list is chosen: the second (setting
+// `password_second`), and always the browser's own. Passwords and password_app of the one meant by '', 'second' or 'own'.
+fn keeper_meant(by string) []string {
+	used := if app.vault_used.len == 2 { app.vault_used } else { [app.settings.passwords, app.settings.password_app] }
+	second := app.settings.password_second
+	return match true {
+		by == 'second' && second == 'bitwarden' { ['bitwarden', used[1]] }
+		by == 'second' && keeper_apps.any(it[0] == second) { ['app', second] }
+		by == 'second' { []string{} }
+		by == 'own' { ['browser', used[1]] }
+		else { used }
+	}
+}
+
+// Does something as if that manager were the one in use.
+fn keeper_as(by string, f fn ()) {
+	to := keeper_meant(by)
+	if to.len != 2 {
+		return
+	}
+	was_by, was_used := app.vault_by, app.vault_used
+	was, was_app := app.settings.passwords, app.settings.password_app
+	if was_used.len != 2 {
+		app.vault_used = [was, was_app]
+	}
+	app.settings.passwords, app.settings.password_app = to[0], to[1]
+	app.vault_by = if by in ['second', 'own'] { by } else { '' }
+	f()
+	// Unless it was changed meanwhile, by the person.
+	if app.settings.passwords == to[0] && app.settings.password_app == to[1] {
+		app.settings.passwords, app.settings.password_app = was, was_app
+	}
+	app.vault_by, app.vault_used = was_by, was_used
+}
+
+// Bitwarden is the manager in use, or the second.
+fn uses_bitwarden() bool {
+	return keeper() == 'bitwarden' || (app.settings.password_second == 'bitwarden' && keeper() != 'extension')
+}
+
+struct OtherKeeper {
+	by   string
+	name string
+}
+
+// The others to look in from this list: which, and its name ('' for the browser's own).
+fn other_keepers() []OtherKeeper {
+	used := keeper_meant('')
+	mut all := [['', used[0], used[1]]]
+	for by in ['second', 'own'] {
+		m := keeper_meant(by)
+		if m.len == 2 && !(m[0] == used[0] && (m[0] != 'app' || m[1] == used[1])) {
+			all << [by, m[0], m[1]]
+		}
+	}
+	return all.filter(it[0] != app.vault_by).map(OtherKeeper{it[0], keeper_said(it[1], it[2])})
+}
+
+fn keeper_said(passwords string, name string) string {
+	return match passwords {
+		'bitwarden' { 'Bitwarden' }
+		'app' { app_said(name) }
+		else { '' }
+	}
+}
 
 // What Settings and the offers call the chosen app.
 fn app_name() string {
 	if keeper() == 'bitwarden' {
 		return 'Bitwarden'
 	}
+	return app_said(app.settings.password_app)
+}
+
+fn app_said(name string) string {
 	for a in keeper_apps {
-		if a[0] == app.settings.password_app {
+		if a[0] == name {
 			return a[1]
 		}
 	}
-	n := os.file_name(app.settings.password_app).all_before_last('.')
+	n := os.file_name(name).all_before_last('.')
 	return if n == '' { 'your password manager' } else { n }
 }
 
@@ -438,6 +514,7 @@ struct Item {
 	user     string
 	uris     []string
 	has_totp bool
+	on       string // the address it is saved for, where that is another of the site's than the page's own
 }
 
 // Runs an adapter: arguments as they are (never through a shell), a secret only on stdin.
@@ -502,11 +579,59 @@ fn bare_host(h string) string {
 	return if rest.contains('.') { rest } else { s }
 }
 
-// Whether a sign-in saved for `uri` belongs on a page at `h`: the same host, `www.` aside, as in
-// Antarjāla's crypto.rs. One saved on one.example.com is not for two.example.com or example.com.
+// Whether a sign-in saved for `uri` belongs on a page at `h`: the same host, `www.` aside, or as the shared core
+// has it (its crypto.rs) another of the same site: one saved on example.com is for login.example.com too.
 fn same_site(h string, uri string) bool {
-	a := bare_host(h)
-	return a != '' && a == bare_host(host(uri))
+	a, b := bare_host(h), bare_host(host(uri))
+	if a == '' || b == '' || a == b || !core_available() {
+		return a != '' && a == b
+	}
+	ans := json2.decode[json2.Any](core_call(json2.encode({'op': 'same_site', 'url': 'https://${h}/', 'saved': uri}))) or { return false }
+	return jbool(jat(ans, 'yes')) or { false }
+}
+
+// Where a sign-in for a page at `h` is saved, if not for that very address.
+fn saved_on(h string, uris []string) string {
+	hosts := uris.filter(same_site(h, it)).map(bare_host(host(it)))
+	return if hosts.len == 0 || bare_host(h) in hosts { '' } else { hosts[0] }
+}
+
+// This address's own first.
+fn own_first(items []Item) []Item {
+	mut out := items.filter(it.on == '')
+	out << items.filter(it.on != '')
+	return out
+}
+
+// The keyring's accounts for a page at `h`, as items: `id` is the address each is kept under.
+fn own_items(h string) []Item {
+	return own_first(load_accounts().filter(same_site(h, 'https://${it.host}/')).map(Item{
+		id:   it.host
+		user: it.user
+		uris: ['https://${it.host}/']
+		on:   saved_on(h, ['https://${it.host}/'])
+	}))
+}
+
+// The login a row stands for; by its name where the row said no more.
+fn picked_item(items []Item, m FormSaid, totp bool) ?Item {
+	for i in items {
+		if (m.id != '' && i.id == m.id && i.user == m.user) || (m.id == '' && (i.user == m.user || (totp && m.user == ''))) {
+			return i
+		}
+	}
+	return none
+}
+
+// One row of the list under a sign-in field (shared/forms.js).
+struct Shown {
+	user string
+	id   string
+	host string
+}
+
+fn shown(items []Item) []Shown {
+	return items.map(Shown{it.user, it.id, it.on})
 }
 
 // An adapter call off the window's thread; `then` hears the answer on it.
@@ -516,6 +641,7 @@ struct Job {
 	input string
 	wait  int
 	then  fn (out string, fail string) = unsafe { nil }
+	by    string // whose list asked (keeper_as)
 mut:
 	out  string
 	fail string
@@ -533,11 +659,33 @@ fn app_do(args []string, input string, wait int, then fn (out string, fail strin
 		})
 		return
 	}
+	if app.settings.password_app == 'keepassxc' {
+		core_do(json2.encode({
+			'op':    json2.Any('keepassxc')
+			'args':  json2.Any(args.map(json2.Any(it)))
+			'input': input
+			'kept':  lookup_password('keepassxc', 'connection') or { '' }
+		}), fn [args, then] (out string, fail string) {
+			m := json2.decode[json2.Any](out) or { json2.null }
+			said := jstr(jat(m, 'out'))
+			mut why := if fail != '' { fail } else { jstr(jat(m, 'fail')) }
+			if why == '' && jstr(jat(m, 'error')) != '' {
+				why = 'missing'
+			}
+			if why == '' && args == ['connect']
+				&& C.search_keep(c'keepassxc', c'connection', c'Jñānadvāra: connection to KeePassXC', cs(said)) == 0 {
+				why = tr("The keyring didn't take it")
+			}
+			then(if args == ['connect'] { '' } else { said }, why)
+		})
+		return
+	}
 	cmd := adapter() or {
 		then('', 'missing')
 		return
 	}
 	job_start(cmd, &Job{
+		by:    app.vault_by
 		args:  args
 		input: input
 		wait:  wait
@@ -565,7 +713,9 @@ fn job_run(cmd string, j &Job) {
 fn on_job_done(data voidptr) int {
 	j := unsafe { &Job(data) }
 	app.jobs = app.jobs.filter(voidptr(it) != data)
-	j.then(j.out, j.fail)
+	keeper_as(j.by, fn [j] () {
+		j.then(j.out, j.fail)
+	})
 	return 0
 }
 
@@ -583,17 +733,19 @@ fn app_list(url string, then fn (items []Item, fail string)) {
 		}
 		mut items := []Item{}
 		for a in jarr(all) {
-			item := Item{
-				id:       jstr(jat(a, 'id'))
-				user:     jstr(jat(a, 'user'))
-				uris:     jstrings(jat(a, 'uris'))
-				has_totp: jbool(jat(a, 'has_totp')) or { false }
-			}
-			if item.uris.any(same_site(h, it)) {
-				items << item
+			uris := jstrings(jat(a, 'uris'))
+			if uris.any(same_site(h, it)) {
+				on := jstr(jat(a, 'on')) // the core has said
+				items << Item{
+					id:       jstr(jat(a, 'id'))
+					user:     jstr(jat(a, 'user'))
+					uris:     uris
+					has_totp: jbool(jat(a, 'has_totp')) or { false }
+					on:       if on != '' { on } else { saved_on(h, uris) }
+				}
 			}
 		}
-		then(items, '')
+		then(own_first(items), '')
 	})
 }
 
@@ -606,6 +758,27 @@ fn say_fail(fail string) {
 	})
 }
 
+// Settings › Passwords › KeePassXC, Connect: it asks there for a name for this browser, once.
+fn connect_keeper() {
+	show_note(fill('Waiting for {name}. Accept this browser there', {'name': app_name()}))
+	app_do(['connect'], '', 300, fn (_ string, fail string) {
+		if fail == '' {
+			show_note(fill('{name} is connected and unlocked', {'name': app_name()}))
+		} else {
+			say_fail(fail)
+		}
+	})
+}
+
+// Filled in from another than the one in use: signing in with it is no reason to save it there too.
+fn lent(id u64, pass string) {
+	if app.vault_by == '' {
+		app.vault_lent.delete(id.str())
+	} else {
+		app.vault_lent[id.str()] = pass
+	}
+}
+
 // Settings › Passwords › Check: whether the app answers, and is unlocked.
 fn check_keeper() {
 	app_do(['list', 'https://example.com/'], '', 20, fn (_ string, fail string) {
@@ -615,14 +788,17 @@ fn check_keeper() {
 				show_note(fill('{name} is connected and unlocked', {'name': name}))
 			}
 			'locked' {
+				by := app.vault_by
 				show_offer(fill('{name} is connected but locked', {'name': name}), 'Unlock')
-				app.offer_do = fn () {
-					app_do(['unlock'], '', 300, fn (_ string, fail string) {
-						if fail == '' {
-							check_keeper()
-						} else {
-							say_fail(fail)
-						}
+				app.offer_do = fn [by] () {
+					keeper_as(by, fn () {
+						app_do(['unlock'], '', 300, fn (_ string, fail string) {
+							if fail == '' {
+								check_keeper()
+							} else {
+								say_fail(fail)
+							}
+						})
 					})
 				}
 			}
@@ -645,7 +821,9 @@ fn forms_js(id u64, url string, js string) {
 // What that menu says (shared/forms.js), in the language chosen.
 const menu_said = ['Vault is locked', 'Unlock vault', '{name} is locked', 'Unlock {name}…',
 	'Authenticator code', 'Generate strong password…', 'Type from clipboard…', 'Type',
-	'Type with the virtual keyboard', '(no name)']
+	'Type with the virtual keyboard', '(no name)', 'No login saved for {name}',
+	'Choose a passkey for {site}', 'Look in {name}…', 'Look in this browser…', 'This browser',
+	'No code saved for {name}']
 
 fn menu_words() string {
 	mut out := map[string]string{}
@@ -656,13 +834,14 @@ fn menu_words() string {
 }
 
 // The menu under a sign-in, new-password, or 2FA field: the accounts, or a way to unlock the app.
-fn show_accounts(id u64, url string, users []string, locked string, mode string, prefer string) {
+fn show_accounts(id u64, url string, users []Shown, locked string, mode string, prefer string) {
 	l := if locked == '' { 'null' } else { json2.encode(locked) }
 	m := if mode in ['totp', 'new_pass'] { mode } else { 'pass' }
-	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l}, ${json2.encode(m)}, ${json2.encode(prefer)}, ${menu_words()})')
+	forms_js(id, url, 'window.__searchAccounts && window.__searchAccounts(${json2.encode(users)}, ${l}, ${json2.encode(m)}, ${json2.encode(prefer)}, ${menu_words()}, ${m == 'pass' && app.vault_by == '' && passkey_listed(id)}, ${json2.encode(app.vault_by)}, ${json2.encode(if app.vault_by == '' { '' } else { keeper_said(app.settings.passwords, app.settings.password_app) })}, ${json2.encode(other_keepers())})')
 }
 
 fn fill_form(id u64, url string, user string, pass string) {
+	lent(id, pass)
 	forms_js(id, url, 'window.__searchFill && window.__searchFill(${json2.encode(user)}, ${json2.encode(pass)})')
 }
 
@@ -727,6 +906,9 @@ fn virtual_type_cancel(notify bool) {
 }
 
 fn virtual_type_start(id u64, url string, secret string, user string, mode string, clear_clip bool) {
+	if mode == 'pass' {
+		lent(id, secret)
+	}
 	t := tab(id) or { return }
 	if t.agent_owned {
 		show_note('Virtual typing is disabled on agent-controlled tabs')
@@ -880,7 +1062,8 @@ fn virtual_type_clipboard(id u64) {
 }
 
 // Inline password-field keyboard icon handler:
-// prefers non-empty clipboard; if empty, types the sole/preferred saved login directly from memory.
+// prefers non-empty clipboard; if empty, types this address's sole/preferred saved login directly from memory.
+// One saved for another address of the site is shown in the list first, never typed unseen.
 fn virtual_type_icon(id u64, url string) {
 	raw := C.gtk_clipboard_wait_for_text(clipboard())
 	if raw != unsafe { nil } {
@@ -908,7 +1091,7 @@ fn virtual_type_icon(id u64, url string) {
 				return
 			}
 		}
-		if accs.len > 1 {
+		if own_items(h).len > 0 {
 			vault_message(id, '{"kind":"focus","mode":"pass"}')
 			return
 		}
@@ -916,16 +1099,16 @@ fn virtual_type_icon(id u64, url string) {
 		return
 	}
 	if k in ['bitwarden', 'app'] {
-		items := app.vault_items[id.str()] or { []Item{} }
+		items := if app.vault_items_by[id.str()] == '' { app.vault_items[id.str()] or { []Item{} } } else { []Item{} }
 		if items.len == 0 {
 			vault_message(id, '{"kind":"focus","mode":"pass"}')
 			return
 		}
 		mut picked := Item{}
-		if items.len == 1 {
+		if items.len == 1 && items[0].on == '' {
 			picked = items[0]
 		} else if prefer != '' {
-			picked = items.filter(it.user == prefer)[0] or { Item{} }
+			picked = items.filter(it.user == prefer && it.on == '')[0] or { Item{} }
 		}
 		if picked.id != '' && picked.uris.any(same_site(h, it)) {
 			user := picked.user
@@ -1051,6 +1234,12 @@ fn vault_prefer_user(id u64, h string) string {
 // What the page's sign-in script says.
 fn vault_message(id u64, text string) {
 	m := json2.decode[FormSaid](text) or { return }
+	keeper_as(m.by, fn [id, m] () {
+		vault_message_from(id, m)
+	})
+}
+
+fn vault_message_from(id u64, m FormSaid) {
 	t := tab(id) or { return }
 	h := host(t.url)
 	if h == '' || t.view == unsafe { nil } || !on_page(id, t.url)
@@ -1089,13 +1278,14 @@ fn vault_message(id u64, text string) {
 				app.vault_last_user[id.str()] = '${h}\t${m.user}'
 			}
 			if k == 'browser' {
-				pass := lookup_password(h, m.user) or { return }
+				item := picked_item(own_items(h), m, false) or { return }
+				pass := lookup_password(item.id, m.user) or { return }
 				virtual_type_start(id, url, pass, m.user, 'pass', false)
 				return
 			}
 			items := app.vault_items[id.str()] or { return }
 			user := m.user
-			item := items.filter(it.user == user)[0] or { return }
+			item := picked_item(items, m, false) or { return }
 			if !item.uris.any(same_site(h, it)) {
 				return
 			}
@@ -1119,8 +1309,8 @@ fn vault_message(id u64, text string) {
 					return
 				}
 				items := app.vault_items[id.str()] or { return }
-				item := items.filter(it.has_totp && (it.user == m.user || m.user == ''))[0] or { return }
-				sec := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_get', 'id': item.id, 'url': url}))) or { return }
+				item := picked_item(items.filter(it.has_totp), m, true) or { return }
+				sec := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_get', 'keeper': 'browser', 'id': item.id, 'url': url}))) or { return }
 				code := jstr(jat(sec, 'totp'))
 				if code != '' && on_page(id, url) {
 					virtual_type_start(id, url, code, m.user, 'totp', false)
@@ -1129,7 +1319,7 @@ fn vault_message(id u64, text string) {
 			}
 			items := app.vault_items[id.str()] or { return }
 			user := m.user
-			item := items.filter(it.user == user || user == '')[0] or { return }
+			item := picked_item(items, m, true) or { return }
 			if !item.uris.any(same_site(h, it)) {
 				return
 			}
@@ -1160,36 +1350,48 @@ fn vault_message(id u64, text string) {
 				set_pending_save(PendingSave{
 					tab:  id
 					host: h
-					url:  'https://${h}/'
+					url:  if keeper() == 'app' { site_of(url) } else { 'https://${h}/' }
 					user: user
 					pass: made
 				})
 			}
 		}
+		'passkey' {
+			passkey_put(app.passkey_waits[id.str()] or { return })
+		}
+		// The first step of a sign-in: who, with the password on the next page.
+		'named' {
+			app.vault_last_user[id.str()] = '${h}\t${m.user}'
+		}
 		'sent', 'typed' {
 			if !t.private {
-				if m.user != '' {
-					app.vault_last_user[id.str()] = '${h}\t${m.user}'
+				who := if m.user != '' { m.user } else { prefer }
+				if who != '' {
+					app.vault_last_user[id.str()] = '${h}\t${who}'
+				}
+				if m.pass != '' && (app.vault_lent[id.str()] or { '' }) == m.pass {
+					return
 				}
 				// Only one that was sent is offered when the page moves on.
 				if m.kind == 'sent' {
-					app.vault_pending = Pending{id, h, m.user, m.pass}
+					app.vault_pending = Pending{id, h, who, m.pass, site_of(url)}
 				}
+				listed := if app.vault_items_by[id.str()] == '' { app.vault_items[id.str()] or { []Item{} } } else { []Item{} }
 				is_upd := if k == 'browser' {
-					if _ := lookup_password(h, m.user) { true } else { false }
+					if _ := lookup_password(h, who) { true } else { false }
 				} else {
-					(app.vault_items[id.str()] or { []Item{} }).any(it.user == m.user)
+					listed.any(it.user == who && it.on == '')
 				}
 				existing_id := if k != 'browser' {
-					((app.vault_items[id.str()] or { []Item{} }).filter(it.user == m.user)[0] or { Item{} }).id
+					(listed.filter(it.user == who && it.on == '')[0] or { Item{} }).id
 				} else {
 					''
 				}
 				set_pending_save(PendingSave{
 					tab:         id
 					host:        h
-					url:         'https://${h}/'
-					user:        m.user
+					url:         if k == 'app' { site_of(url) } else { 'https://${h}/' }
+					user:        who
 					pass:        m.pass
 					is_update:   is_upd
 					existing_id: existing_id
@@ -1199,7 +1401,7 @@ fn vault_message(id u64, text string) {
 		'focus' {
 			if mode == 'new_pass' {
 				if core_available() {
-					show_accounts(id, url, []string{}, '', 'new_pass', prefer)
+					show_accounts(id, url, []Shown{}, '', 'new_pass', prefer)
 				}
 				return
 			}
@@ -1209,30 +1411,29 @@ fn vault_message(id u64, text string) {
 						return
 					}
 					own_vault_open(false)
-					res := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_list', 'url': url}))) or { return }
+					res := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_list', 'keeper': 'browser', 'url': url}))) or { return }
 					if jbool(jat(res, 'locked')) or { false } {
 						if !auto || prefer != '' {
-							show_accounts(id, url, []string{}, 'Vault', mode, prefer)
+							show_accounts(id, url, []Shown{}, 'Vault', mode, prefer)
 						}
 						return
 					}
 					mut items := []Item{}
-					mut users := []string{}
 					for a in jarr(jat(res, 'items')) {
 						if jbool(jat(a, 'has_totp')) or { false } {
-							u := jstr(jat(a, 'user'))
-							items << Item{id: jstr(jat(a, 'id')), user: u, uris: [url], has_totp: true}
-							users << u
+							items << Item{id: jstr(jat(a, 'id')), user: jstr(jat(a, 'user')), uris: [url], has_totp: true, on: jstr(jat(a, 'on'))}
 						}
 					}
 					app.vault_items[id.str()] = items
-					show_accounts(id, url, users, '', mode, prefer)
+					app.vault_items_by[id.str()] = app.vault_by
+					show_accounts(id, url, shown(items), '', mode, prefer)
 					return
 				}
-				show_accounts(id, url, load_accounts().filter(it.host == h).map(it.user), '', mode, prefer)
+				show_accounts(id, url, shown(own_items(h)), '', mode, prefer)
 				return
 			}
-			if k == 'app' && mode == 'totp' && auto && prefer == '' {
+			// KeePassXC asks its owner each time: not for a field nobody has pressed.
+			if k == 'app' && auto && ((mode == 'totp' && prefer == '') || app.settings.password_app == 'keepassxc') {
 				return
 			}
 			app_list(url, fn [id, url, k, mode, auto, prefer] (items []Item, fail string) {
@@ -1244,11 +1445,12 @@ fn vault_message(id u64, text string) {
 							items
 						}
 						app.vault_items[id.str()] = filtered
-						show_accounts(id, url, filtered.map(it.user), '', mode, prefer)
+						app.vault_items_by[id.str()] = app.vault_by
+						show_accounts(id, url, shown(filtered), '', mode, prefer)
 					}
 					'locked' {
 						if mode != 'totp' || !auto || prefer != '' {
-							show_accounts(id, url, []string{}, app_name(), mode, prefer)
+							show_accounts(id, url, []Shown{}, app_name(), mode, prefer)
 						}
 					}
 					else {
@@ -1262,13 +1464,14 @@ fn vault_message(id u64, text string) {
 				app.vault_last_user[id.str()] = '${h}\t${m.user}'
 			}
 			if k == 'browser' {
-				pass := lookup_password(h, m.user) or { return }
+				item := picked_item(own_items(h), m, false) or { return }
+				pass := lookup_password(item.id, m.user) or { return }
 				fill_form(id, url, m.user, pass)
 				return
 			}
 			items := app.vault_items[id.str()] or { return }
 			user := m.user
-			item := items.filter(it.user == user)[0] or { return }
+			item := picked_item(items, m, false) or { return }
 			// The page may have moved on since the list: only fill where the sign-in belongs.
 			if !item.uris.any(same_site(h, it)) {
 				return
@@ -1294,8 +1497,8 @@ fn vault_message(id u64, text string) {
 					return
 				}
 				items := app.vault_items[id.str()] or { return }
-				item := items.filter(it.has_totp && (it.user == m.user || m.user == ''))[0] or { return }
-				sec := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_get', 'id': item.id, 'url': url}))) or { return }
+				item := picked_item(items.filter(it.has_totp), m, true) or { return }
+				sec := json2.decode[json2.Any](core_call(json2.encode({'op': 'vault_get', 'keeper': 'browser', 'id': item.id, 'url': url}))) or { return }
 				code := jstr(jat(sec, 'totp'))
 				if code != '' && on_page(id, url) {
 					fill_totp(id, url, code)
@@ -1304,7 +1507,7 @@ fn vault_message(id u64, text string) {
 			}
 			items := app.vault_items[id.str()] or { return }
 			user := m.user
-			item := items.filter(it.user == user || user == '')[0] or { return }
+			item := picked_item(items, m, true) or { return }
 			if !item.uris.any(same_site(h, it)) {
 				return
 			}
@@ -1325,7 +1528,7 @@ fn vault_message(id u64, text string) {
 				app_do(['unlock'], '', 300, fn [id, mode] (_ string, fail string) {
 					// Unlocked in the app's own prompt: list again for the field still open.
 					if fail == '' {
-						vault_message(id, '{"kind":"focus","mode":"${mode}"}')
+						vault_message(id, '{"kind":"focus","mode":"${mode}","by":"${app.vault_by}"}')
 					} else {
 						say_fail(fail)
 					}
@@ -1339,8 +1542,14 @@ fn vault_message(id u64, text string) {
 	}
 }
 
+// Where a page is, less the page: an app is told the site as it is, or it won't offer it there again.
+fn site_of(url string) string {
+	return url.split_nth('/', 4)#[..3].join('/') + '/'
+}
+
 // The page moved on after a sign-in was sent: that is when it is offered.
 fn moved_on(id u64) {
+	app.vault_lent.delete(id.str())
 	p := app.vault_pending
 	if p.tab != id {
 		return
@@ -1350,6 +1559,12 @@ fn moved_on(id u64) {
 	site := p.host.trim_string_left('www.')
 	match keeper() {
 		'browser' {
+			// Kept already for another address of the site: nothing to add.
+			kept := own_items(p.host).filter(it.user == p.user)[0] or { Item{} }
+			if kept.on != '' && (lookup_password(kept.id, kept.user) or { '' }) == p.pass {
+				clear_pending_save()
+				return
+			}
 			if saved := lookup_password(p.host, p.user) {
 				if saved == p.pass {
 					if app.vault_save.tab == id && app.vault_save.host == p.host && app.vault_save.user == p.user {
@@ -1385,7 +1600,7 @@ fn moved_on(id u64) {
 			}
 		}
 		'app', 'bitwarden' {
-			url := 'https://${p.host}/'
+			url := if keeper() == 'app' { p.at } else { 'https://${p.host}/' }
 			app_list(url, fn [p, id, url, who, site] (items []Item, fail string) {
 				if fail != '' {
 					return
@@ -1404,12 +1619,15 @@ fn moved_on(id u64) {
 				}
 				// Already kept: offered only if the password changed.
 				item_id := same[0].id
-				app_do(['get', item_id], '', 20, fn [p, id, url, item_id, who, site] (out string, fail string) {
+				app_do(['get', item_id], '', 20, fn [p, id, url, item_id, who, site, same] (out string, fail string) {
 					if fail == '' {
 						if out.all_before('\n').trim_right('\r') == p.pass {
 							if app.vault_save.tab == id && app.vault_save.host == p.host && app.vault_save.user == p.user {
 								clear_pending_save()
 							}
+						} else if same[0].on != '' {
+							// Another address's login may be another account: this one gets its own.
+							offer_to_app(p, url, '', fill('Save the password for {who} on {site} to {name}?', {'who': who, 'site': site, 'name': app_name()}))
 						} else {
 							set_pending_save(PendingSave{
 								tab:         id

@@ -131,6 +131,7 @@ fn run_cmd(name string) bool {
 		'Find' { open_find() }
 		'Duplicate' { duplicate(id) }
 		'History' { open_panel('history') }
+		'Bookmarks' { open_panel('bookmarks') }
 		'Downloads' { open_panel('downloads') }
 		'Passwords' { open_panel('passwords') }
 		'Settings' { open_settings() }
@@ -201,6 +202,28 @@ fn test_step() {
 			field_go()
 			wait_load = true
 		}
+		// A file of another manager's logins, as its window would give it.
+		'import' {
+			bring_read(rest)
+		}
+		'marksin' {
+			marks_read(rest)
+		}
+		// savein <folder>: chosen in Settings, as its window would answer. saveas <path|cancel>: where the next ones go.
+		'savein' {
+			os.mkdir_all(rest) or {}
+			downloads_to(rest)
+		}
+		'saveas' {
+			app.save_answer = rest
+		}
+		'drop' {
+			os.rmdir(rest) or {}
+			settings_soon()
+		}
+		'marksout', 'loginsout' {
+			file_out(verb == 'loginsout', rest)
+		}
 		'key' {
 			wait_load = rest in ['Back', 'Forward', 'Reload']
 			if !run_cmd(rest) {
@@ -222,9 +245,30 @@ fn test_step() {
 		'settings' {
 			open_settings()
 		}
+		// The app fails, as a bug of its own or of the web engine's would have it.
+		'crash' {
+			if rest == 'native' {
+				unsafe {
+					*(&int(1)) = 1
+				}
+			}
+			panic('asked to')
+		}
 		// What the sign-in script would say from its own world (a test can't make the real click it needs).
 		'vault' {
 			vault_message(id, rest)
+		}
+		// pageclick <x> <y>: a real click at that point of the page in front, in its own pixels.
+		'pageclick' {
+			at := rest.fields().map(it.f64())
+			v := view_of(id)
+			judge(line, at.len == 2 && v != unsafe { nil } && C.search_press_page(v, at[0], at[1]) == 1, 'no page to click')
+			pause = 1200
+		}
+		// A key for the page itself: `pagekey Down`, `pagekey Return`.
+		'pagekey' {
+			v := view_of(id)
+			judge(line, v != unsafe { nil } && C.search_press_key(v, cs(rest.trim_space())) == 1, 'no such key, or no page')
 		}
 		// As a click on an extension's button: its popup opens.
 		'popup' {
@@ -466,6 +510,15 @@ fn test_expect(line string, what string, want string, id u64) {
 		'tabs' {
 			ok, got = s.tabs.len.str() == want, s.tabs.len.str()
 		}
+		'file' {
+			ok = os.is_file(want)
+		}
+		'nofile' {
+			ok = !os.exists(want)
+		}
+		'listed' {
+			ok, got = app.downloads.len.str() == want, app.downloads.len.str()
+		}
 		// How many tabs have their page.
 		'awake' {
 			mut n := 0
@@ -555,6 +608,10 @@ fn test_expect(line string, what string, want string, id u64) {
 				}
 			}
 			ok, got = i >= 0 && j >= 0 && i < j, '${i} ${j}'
+		}
+		'nooffer' {
+			got = if visible(app.offer) { vstr(C.gtk_label_get_text(app.offer_label)) } else { '' }
+			ok = got == ''
 		}
 		'offer' {
 			got = if visible(app.offer) { vstr(C.gtk_label_get_text(app.offer_label)) } else { '' }

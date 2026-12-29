@@ -15,6 +15,10 @@ import x.json2
 
 const mcp_protocol_version = '2024-11-05'
 const mcp_server_version = '0.4.5'
+
+// What About says after the version: nothing for a release, which GitHub builds from a tag; for every other build that
+// it is a trial, and the day it was made.
+const trial = if $env('GITHUB_REF_TYPE') == 'tag' { '' } else { ' beta (' + @BUILD_DATE + ')' }
 const mcp_max_download_bytes = i64(50 * 1024 * 1024)
 const mcp_max_run_steps = 25
 const mcp_idle_tab_secs = u64(15 * 60)
@@ -1040,9 +1044,9 @@ fn mcp_dispatch_tool(tool string, args map[string]json2.Any, done fn (bool, stri
 			if fname == '' || fname == '.' || fname == '/' {
 				fname = 'download-${now()}'
 			}
-			dl_dir := os.join_path(os.home_dir(), 'Downloads')
+			dl_dir := downloads_dir()
 			os.mkdir_all(dl_dir) or {}
-			dest := os.join_path(dl_dir, fname)
+			dest := free_path(dl_dir, fname)
 			reply := chan string{cap: 1}
 			spawn fn (url string, dest string, reply chan string) {
 				resp := http.get(url) or {

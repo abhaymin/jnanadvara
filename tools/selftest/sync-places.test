@@ -1,0 +1,56 @@
+# Up to three sync places at once: each gets the copy, one away stops none, one let go moves the next up.
+settings
+section sync
+click choice sync-mode Folder
+wait 700
+mark first
+put sync_folder => /tmp/sync-jnanadvara-a
+put sync_passphrase => correct-horse-battery
+click sync-save
+wait 3500
+expect setting sync_mode "folder"
+mark one
+click choice sync-place Add a backup
+wait 700
+click choice sync-mode Folder
+wait 700
+put sync_folder => /tmp/sync-jnanadvara-a
+click sync-save
+wait 1500
+mark twice
+put sync_folder => /tmp/sync-jnanadvara-b
+click sync-save
+wait 3500
+expect setting sync_folder "/tmp/sync-jnanadvara-a"
+click choice sync-place Add a backup
+wait 700
+click choice sync-mode SSH
+wait 700
+mark sftp
+click choice sync-mode WebDAV
+wait 700
+put sync_webdav_url => http://127.0.0.1:9
+click sync-save
+wait 4000
+mark three
+# Another setting changed leaves the places as they are.
+section general
+click switch set-peek
+wait 1500
+section sync
+wait 800
+expect part choice sync-place 3. WebDAV
+expect part choice sync-place 2. Folder
+click choice sync-place 1. Folder
+wait 700
+click sync-save
+wait 3500
+mark away
+click choice sync-place 1. Folder
+wait 500
+click sync-reset
+wait 1500
+expect setting sync_folder "/tmp/sync-jnanadvara-b"
+expect part choice sync-place 2. WebDAV
+mark moved
+quit

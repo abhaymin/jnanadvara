@@ -55,11 +55,35 @@ fn in_front(id u64) bool {
 
 // Answers the page, if it is still the page that asked.
 fn passkey_reply(a &PasskeyAsk, said string) {
+	if passkey_waiting(a) {
+		app.passkey_waits.delete(a.tab.str())
+	}
 	if !on_page(a.tab, a.url) {
 		return
 	}
 	run_js(view_of(a.tab), only_at(a.url, 'window.__searchPasskey && window.__searchPasskey(${a.n}, ${said})'),
 		then_nothing, 0)
+}
+
+// Whether this is the request a page left for the list under its field.
+fn passkey_waiting(a &PasskeyAsk) bool {
+	w := app.passkey_waits[a.tab.str()] or { return false }
+	return w.n == a.n
+}
+
+// Whether the list under a sign-in field has a passkey for the page in a tab. A locked vault may.
+fn passkey_listed(id u64) bool {
+	w := app.passkey_waits[id.str()] or { return false }
+	if !on_page(id, w.url) || !core_available() {
+		return false
+	}
+	own_vault_open(false)
+	said := json2.decode[json2.Any](core_call(json2.Any({
+		'op':      json2.Any('passkey_listed')
+		'url':     json2.Any(w.url)
+		'options': w.options
+	}).json_str())) or { return false }
+	return jbool(jat(said, 'yes')) or { false }
 }
 
 fn passkey_refuse(a &PasskeyAsk, name string) {
@@ -76,11 +100,13 @@ fn passkey_refuse(a &PasskeyAsk, name string) {
 	}))
 }
 
-// Not now, Close, Escape: the page is told no.
+// Not now, Close, Escape: the page is told no, unless it only waits for one picked under its field.
 fn passkey_decline() {
 	a := app.passkey
 	if a != unsafe { nil } {
-		passkey_refuse(a, a.fail)
+		if !passkey_waiting(a) {
+			passkey_refuse(a, a.fail)
+		}
 		passkey_end()
 	}
 }
@@ -99,6 +125,7 @@ fn passkey_gone(id u64) {
 	if app.passkey_code_tab == id {
 		app.passkey_code = ''
 	}
+	app.passkey_waits.delete(id.str())
 	if app.passkey != unsafe { nil } && app.passkey.tab == id {
 		passkey_end()
 	}
@@ -123,9 +150,14 @@ fn passkey_message(id u64, text string) {
 		return
 	}
 	if kind == 'cancel' {
+		if w := app.passkey_waits[id.str()] {
+			if w.n == n {
+				app.passkey_waits.delete(id.str())
+			}
+		}
 		// Once it is being saved it is done; the page just hears no more of it.
 		if app.passkey != unsafe { nil } && app.passkey.tab == id && app.passkey.n == n {
-			passkey_gone(id)
+			passkey_end()
 		}
 		return
 	}
@@ -140,26 +172,47 @@ fn passkey_message(id u64, text string) {
 		url:     app.passkey_code_url
 		options: jat(m, 'options')
 	}
+	if kind == 'get' && jbool(jat(m, 'list')) or { false } {
+		app.passkey_waits[id.str()] = a
+		return
+	}
+	passkey_put(a)
+}
+
+// Puts a page's request to the person.
+fn passkey_put(a &PasskeyAsk) {
+	id := a.tab
 	// Only a page in front asks, and not while another's is being answered.
 	if !in_front(id) || keeper() == 'extension' || (app.passkey != unsafe { nil } && app.passkey.busy) {
 		passkey_refuse(a, 'NotAllowedError')
 		return
 	}
 	passkey_decline()
-	app.passkey = a
+	app.passkey = &PasskeyAsk{
+		tab:     a.tab
+		n:       a.n
+		kind:    a.kind
+		url:     a.url
+		options: a.options
+	}
 	passkey_look()
 }
 
 fn passkey_opened() {
-	if !app.settings.passkey_password {
+	if keeps_key() {
 		passkey_keep_key()
 	}
 }
 
-// Where passkeys work without the master password, the open vault's key goes to the system's keyring;
+fn keeps_key() bool {
+	return !app.settings.passkey_password || app.settings.vault_stay_open
+}
+
+// Where passkeys work without the master password, or the vault stays open over a restart, the open vault's key goes to the system's keyring;
 // where they don't (or nobody is signed in), it is taken out of there.
 fn passkey_keep_key() {
-	if app.settings.passkey_password || keeper() != 'bitwarden' || !bw_status().bw_connected {
+	wanted := (app.settings.vault_stay_open && uses_bitwarden()) || (!app.settings.passkey_password && keeper() == 'bitwarden')
+	if !wanted || !bw_status().bw_connected {
 		C.search_forget(c'bitwarden', c'vault key')
 		return
 	}

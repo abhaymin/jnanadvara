@@ -48,6 +48,101 @@ static inline void search_draw(GtkWidget *w, cairo_t *cr) {
 	GTK_WIDGET_GET_CLASS(w)->draw(w, cr);
 }
 
+/* GTK takes a box's hint away once it has the focus, and the address field always has it: the hint
+   is drawn here while the box is empty. Set on the class before the first box is made. */
+static gboolean (*search_entry_draw)(GtkWidget *, cairo_t *);
+
+static void search_composing(GtkEntry *e, const char *preedit, gpointer data) {
+	g_object_set_data(G_OBJECT(e), "composing", GINT_TO_POINTER(preedit && *preedit));
+	gtk_widget_queue_draw(GTK_WIDGET(e));
+}
+
+static gboolean search_hint_draw(GtkWidget *w, cairo_t *cr) {
+	GtkEntry *e = GTK_ENTRY(w);
+	gboolean done = search_entry_draw(w, cr);
+	const char *hint = gtk_entry_get_placeholder_text(e);
+	if (!hint || !*hint)
+		return done;
+	if (!g_object_get_data(G_OBJECT(w), "hinted")) {
+		g_object_set_data(G_OBJECT(w), "hinted", w);
+		g_signal_connect(w, "preedit-changed", G_CALLBACK(search_composing), NULL);
+	}
+	if (!gtk_widget_has_focus(w) || gtk_entry_get_text_length(e) || g_object_get_data(G_OBJECT(w), "composing"))
+		return done;
+	PangoLayout *l = gtk_widget_create_pango_layout(w, hint);
+	int x = 0, y = 0, wide = 0;
+	gtk_entry_get_layout_offsets(e, &x, &y);
+	pango_layout_get_pixel_size(l, &wide, NULL);
+	if (gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL) {
+		x -= wide;
+	} else {
+		pango_layout_set_width(l, MAX(0, gtk_widget_get_allocated_width(w) - x) * PANGO_SCALE);
+		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+	}
+	GdkRGBA ink;
+	GtkStyleContext *c = gtk_widget_get_style_context(w);
+	gtk_style_context_get_color(c, gtk_style_context_get_state(c), &ink);
+	ink.alpha *= 0.72;
+	gdk_cairo_set_source_rgba(cr, &ink);
+	cairo_move_to(cr, x, y);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	return done;
+}
+
+static inline void search_hints(void) {
+	GtkWidgetClass *k = g_type_class_ref(GTK_TYPE_ENTRY);
+	search_entry_draw = k->draw;
+	k->draw = search_hint_draw;
+}
+
+/* The doorway of the icon (icons/jnanadvara-full.svg) with its lamp lit, `wide` across and as high as the widget. */
+static inline void search_doorway(GtkWidget *w, cairo_t *cr, double wide, int dark) {
+	cairo_translate(cr, floor((gtk_widget_get_allocated_width(w) - wide) / 2), 0);
+	double high = gtk_widget_get_allocated_height(w);
+	double b = 3, r = wide / 2 - b, cx = wide / 2, foot = 14;
+	cairo_new_path(cr);
+	cairo_arc(cr, cx, b + r, r, G_PI, 0);
+	cairo_arc(cr, wide - b - foot, high - b - foot, foot, 0, G_PI / 2);
+	cairo_arc(cr, b + foot, high - b - foot, foot, G_PI / 2, G_PI);
+	cairo_close_path(cr);
+	cairo_pattern_t *p = cairo_pattern_create_linear(0, 0, 0, high);
+	cairo_pattern_add_color_stop_rgb(p, 0, 0x0b / 255., 0x2f / 255., 0x28 / 255.);
+	cairo_pattern_add_color_stop_rgb(p, 1, 0x1c / 255., 0x5a / 255., 0x48 / 255.);
+	cairo_set_source(cr, p);
+	cairo_fill_preserve(cr);
+	cairo_pattern_destroy(p);
+	double y = b + r * 0.52;
+	p = cairo_pattern_create_radial(cx, y, 0, cx, y, r * 0.8);
+	cairo_pattern_add_color_stop_rgba(p, 0, 1, 0xa6 / 255., 0x2b / 255., 0.42);
+	cairo_pattern_add_color_stop_rgba(p, 1, 1, 0xa6 / 255., 0x2b / 255., 0);
+	cairo_set_source(cr, p);
+	cairo_fill_preserve(cr);
+	cairo_pattern_destroy(p);
+	if (dark)
+		cairo_set_source_rgb(cr, 0xf3 / 255., 0xe5 / 255., 0xc8 / 255.);
+	else
+		cairo_set_source_rgb(cr, 0xde / 255., 0xd2 / 255., 0xb8 / 255.);
+	cairo_set_line_width(cr, 3);
+	cairo_stroke(cr);
+	/* The flame, 44 by 64, and the bright one in it. */
+	cairo_save(cr);
+	cairo_translate(cr, cx - 22, y - 36);
+	cairo_move_to(cr, 22, 0);
+	cairo_curve_to(cr, 36, 18, 44, 30, 44, 42);
+	cairo_arc(cr, 22, 42, 22, 0, G_PI);
+	cairo_curve_to(cr, 0, 30, 8, 18, 22, 0);
+	cairo_set_source_rgb(cr, 1, 0xa6 / 255., 0x2b / 255.);
+	cairo_fill(cr);
+	cairo_move_to(cr, 22, 20);
+	cairo_curve_to(cr, 29.5, 30, 33.5, 36.5, 33.5, 43.5);
+	cairo_arc(cr, 22, 43.5, 11.5, 0, G_PI);
+	cairo_curve_to(cr, 10.5, 36.5, 14.5, 30, 22, 20);
+	cairo_set_source_rgb(cr, 1, 0xf3 / 255., 0xc6 / 255.);
+	cairo_fill(cr);
+	cairo_restore(cr);
+}
+
 static inline int search_prefers_dark(void) {
 	gboolean dark = FALSE;
 	GtkSettings *s = gtk_settings_get_default();
@@ -365,14 +460,34 @@ static void search_flow_class_init(SearchFlowClass *k) {
 	w->get_preferred_height_for_width = search_flow_height_for;
 	w->get_preferred_width_for_height = search_flow_width_for; /* GtkBox's would add the chips up. */
 	w->size_allocate = search_flow_allocate;
+	/* GtkBox would draw its own box first, which only its own allocate gives a size. */
+	w->draw = GTK_WIDGET_CLASS(g_type_class_peek(GTK_TYPE_CONTAINER))->draw;
 }
 static void search_flow_init(SearchFlow *f) {}
 static GtkWidget *search_flow_new(void) { return g_object_new(search_flow_get_type(), NULL); }
 
+/* The self-test's click in a page: a real button press at a point of it, to this view alone. */
+static int search_press_page(GtkWidget *webview, double x, double y) {
+	GdkWindow *w = gtk_widget_get_window(webview);
+	if (!w)
+		return 0;
+	GdkDevice *dev = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_window_get_display(w)));
+	for (int up = 0; up < 2; up++) {
+		GdkEvent *e = search_event(up ? GDK_BUTTON_RELEASE : GDK_BUTTON_PRESS, w, dev);
+		e->button.x = x;
+		e->button.y = y;
+		e->button.button = 1;
+		e->button.state = up ? GDK_BUTTON1_MASK : 0;
+		gtk_widget_event(webview, e);
+		gdk_event_free(e);
+	}
+	return 1;
+}
+
 /* Secure in-memory virtual keyboard: delivers one Unicode character straight to `webview`
    as a GDK key press/release pair (no OS-global injection, GDK_CURRENT_TIME, zeroed before free). */
-static inline int search_vtype_char(GtkWidget *webview, guint32 unicode) {
-	if (!webview || unicode < 0x20 || unicode == 0x7f)
+static int search_page_key(GtkWidget *webview, guint keyval, guint32 unicode) {
+	if (!webview)
 		return 0;
 	if (!gtk_widget_get_realized(webview) || !gtk_widget_get_mapped(webview))
 		return 0;
@@ -387,7 +502,6 @@ static inline int search_vtype_char(GtkWidget *webview, guint32 unicode) {
 	if (!dev)
 		return 0;
 	GdkKeymap *km = gdk_keymap_get_for_display(d);
-	guint keyval = gdk_unicode_to_keyval(unicode);
 	GdkKeymapKey *keys = NULL;
 	gint n = 0;
 	guint16 keycode = 0;
@@ -409,9 +523,7 @@ static inline int search_vtype_char(GtkWidget *webview, guint32 unicode) {
 	if (keys)
 		g_free(keys);
 	char utf8[8] = { 0 };
-	int len = g_unichar_to_utf8((gunichar)unicode, utf8);
-	if (len <= 0)
-		return 0;
+	int len = unicode ? g_unichar_to_utf8((gunichar)unicode, utf8) : 0;
 	for (int up = 0; up < 2; up++) {
 		GdkEvent *e = search_event(up ? GDK_KEY_RELEASE : GDK_KEY_PRESS, w, dev);
 		e->key.time = GDK_CURRENT_TIME;
@@ -434,6 +546,18 @@ static inline int search_vtype_char(GtkWidget *webview, guint32 unicode) {
 	for (int i = 0; i < (int)sizeof(utf8); i++)
 		u[i] = 0;
 	return 1;
+}
+
+static inline int search_vtype_char(GtkWidget *webview, guint32 unicode) {
+	if (unicode < 0x20 || unicode == 0x7f)
+		return 0;
+	return search_page_key(webview, gdk_unicode_to_keyval(unicode), unicode);
+}
+
+/* The self-test's key into the page by its name: Down, Return, a. */
+static int search_press_key(GtkWidget *webview, const char *name) {
+	guint key = gdk_keyval_from_name(name);
+	return key == GDK_KEY_VoidSymbol ? 0 : search_page_key(webview, key, name[1] ? 0 : (guint32)name[0]);
 }
 
 /* Appends a separator + "Type from clipboard (virtual keyboard)" item to a WebKit context menu. */
