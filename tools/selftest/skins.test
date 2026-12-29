@@ -1,0 +1,31 @@
+# The three colourings, light and dark, and the lamp's doorway on a new tab.
+set tiles true
+expect nopart doorway
+set skin "lamp"
+wait 900
+expect part doorway
+mark lamp
+type exam
+wait 900
+mark lamp-typed
+press Escape
+set theme "dark"
+wait 900
+mark lamp-dark
+settings
+section appearance
+wait 900
+mark lamp-settings
+click choice skin Desktop
+wait 900
+expect setting skin "desktop"
+mark desktop-dark
+set theme "light"
+wait 900
+mark desktop
+click choice skin Plain
+click newtab
+wait 900
+expect nopart doorway
+mark plain
+quit

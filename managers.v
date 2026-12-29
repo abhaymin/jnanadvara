@@ -1773,6 +1773,7 @@ fn downloads_fill() {
 	pack(app.dl.head, line, false, 0)
 	acts := flow()
 	C.gtk_container_add(acts, page_button('Open folder', 'folder', 'dl-folder', on_dl_open_folder))
+	C.gtk_container_add(acts, page_button('Settings', 'settings', 'dl-settings', on_dl_settings))
 	if app.downloads.any(it.done) {
 		C.gtk_container_add(acts, page_button('Clear completed', 'trash', 'dl-clear', on_dl_clear_done))
 	}

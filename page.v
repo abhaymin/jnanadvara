@@ -366,7 +366,7 @@ fn add_scripts(ucm voidptr) {
 	add_script(ucm, agent_js, C.WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
 	// WebKitGTK has no passkeys: the page gets ours, before its own scripts.
 	if keeper() != 'extension' {
-		user_script(ucm, passkeys_js, false, true, [], [], false)
+		user_script(ucm, passkeys_js.replace_once('var underField = false;', 'var underField = true;'), false, true, [], [], false)
 	}
 	// The sign-in script, top frame only, in a world of its own; none when an extension keeps passwords.
 	if keeper() != 'extension' {
@@ -1016,7 +1016,11 @@ fn paint_tiles() {
 		C.gtk_widget_hide(app.tiles)
 		return
 	}
-	for m in app.bookmarks.filter(is_home(it))#[..12] {
+	homes := app.bookmarks.filter(is_home(it))#[..12]
+	// Fewer than a line of them stand in the middle, under the field.
+	line := u32(if homes.len < 6 { homes.len + 1 } else { 6 })
+	C.gtk_flow_box_set_max_children_per_line(app.tiles, line)
+	for m in homes {
 		C.gtk_container_add(app.tiles, tile(m))
 	}
 	if app.tile_adding {
@@ -1035,6 +1039,7 @@ fn paint_tiles() {
 	}
 	plus := icon_button('plus', 18, 'tile')
 	add_class(plus, 'plus')
+	part_name(plus, 'tile-add')
 	C.gtk_widget_set_tooltip_text(plus, cs(tr('Add a site')))
 	connect(plus, 'clicked', on_tile_plus, unsafe { nil })
 	C.gtk_container_add(app.tiles, plus)
@@ -1113,6 +1118,9 @@ fn on_tile(b voidptr, _ voidptr) {
 fn on_tile_x(b voidptr, _ voidptr) {
 	url := get_str(b, c'url')
 	app.bookmarks = app.bookmarks.filter(!(it.url == url && is_home(it)))
+	if !app.bookmarks.any(it.url == url) {
+		sync_gone('url', url)
+	}
 	save_soon()
 	paint_tiles()
 }

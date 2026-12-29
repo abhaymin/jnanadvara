@@ -69,6 +69,12 @@ fn C.g_object_ref(obj voidptr) voidptr
 fn C.g_object_unref(obj voidptr)
 fn C.g_strdup(s &char) &char
 fn C.g_free(p voidptr)
+fn C.gtk_file_chooser_native_new(title &char, parent voidptr, action int, accept &char, cancel &char) voidptr
+fn C.gtk_native_dialog_run(d voidptr) int
+fn C.gtk_file_chooser_set_current_name(d voidptr, name &char)
+fn C.gtk_file_chooser_set_current_folder(d voidptr, path &char) int
+fn C.gtk_file_chooser_set_do_overwrite_confirmation(d voidptr, on int)
+fn C.gtk_file_chooser_get_filename(d voidptr) voidptr
 fn C.g_strdup(s &char) &char
 fn C.g_list_free(l &C.GList)
 fn C.g_timeout_add(ms u32, f voidptr, data voidptr) u32
@@ -413,12 +419,15 @@ fn C.webkit_find_controller_search_finish(f voidptr)
 fn C.webkit_download_set_destination(d voidptr, uri &char)
 fn C.webkit_download_get_destination(d voidptr) &char
 fn C.webkit_download_cancel(d voidptr)
+fn C.webkit_download_set_allow_overwrite(d voidptr, on int)
 fn C.webkit_download_get_estimated_progress(d voidptr) f64
 fn C.webkit_download_get_request(d voidptr) voidptr
 fn C.webkit_download_get_response(d voidptr) voidptr
 fn C.webkit_uri_response_get_status_code(r voidptr) u32
 fn C.webkit_hit_test_result_context_is_editable(hit voidptr) int
+fn C.search_press_page(webview voidptr, x f64, y f64) int
 fn C.search_vtype_char(webview voidptr, ch u32) int
+fn C.search_press_key(webview voidptr, name &char) int
 fn C.search_context_add_vtype(menu voidptr, label &char, cb voidptr, data voidptr)
 fn C.gtk_clipboard_wait_for_text(c voidptr) &char
 
@@ -430,6 +439,11 @@ fn C.search_forget(host &char, user &char)
 fn C.search_web_view(ucm voidptr, context voidptr, related voidptr) voidptr
 fn C.search_ext_context(data &char, cache &char) voidptr
 fn C.search_draw(w voidptr, cr voidptr)
+fn C.search_hints()
+fn C.gtk_widget_set_child_visible(w voidptr, on int)
+fn C.search_doorway(w voidptr, cr voidptr, wide f64, dark int)
+fn C.gtk_style_context_lookup_color(c voidptr, name &char, colour &C.GdkRGBA) int
+fn C.gtk_settings_get_default() voidptr
 fn C.search_prefers_dark() int
 fn C.search_set_prefers_dark(dark int)
 fn C.search_named(top voidptr, name &char) voidptr

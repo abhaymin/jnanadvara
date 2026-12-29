@@ -75,19 +75,70 @@ fn field_open(mode Mode) {
 fn place_field() {
 	at := cur().shown().index(active_id())
 	mut before, mut above, mut after := 0, 0, 0
-	mut width := 560
-	if cur().shown().len > 1 && at < app.quarters.len {
+	room := C.gtk_widget_get_allocated_width(app.stack)
+	// Before the window is first laid out nothing has a size yet.
+	mut width := if room > 1 { math.max(200, math.min(560, room - 32)) } else { 560 }
+	split := cur().shown().len > 1 && at < app.quarters.len
+	if split {
 		sheet := app.quarters[at]
 		C.gtk_widget_translate_coordinates(sheet, app.stack, 0, 0, &before, &above)
 		wide := C.gtk_widget_get_allocated_width(sheet)
-		after = math.max(0, C.gtk_widget_get_allocated_width(app.stack) - before - wide)
+		after = math.max(0, room - before - wide)
 		width = math.max(200, math.min(560, wide - 32))
 	}
-	C.gtk_widget_set_margin_top(app.field, above + if above > 0 || width < 560 { 48 } else { 96 })
+	// In the lamp's doorway it stands on the threshold.
+	indoors := blank_in_front() && doorway_fits()
+	set_class(app.field, 'indoors', indoors)
+	top := if indoors {
+		width = door_wide - 72
+		door_top + door_high - 84
+	} else if above > 0 || width < 560 {
+		48
+	} else {
+		96
+	}
+	C.gtk_widget_set_margin_top(app.field, above + top)
 	start, end := if right_to_left() { after, before } else { before, after }
 	C.gtk_widget_set_margin_start(app.field, start)
 	C.gtk_widget_set_margin_end(app.field, end)
 	C.gtk_widget_set_size_request(app.field, width, -1)
+	place_doorway()
+}
+
+// The lamp's doorway on a new tab: as wide and high as the approved drawing's, where there is room for it.
+const door_wide = 460
+const door_high = 380
+const door_top = 40
+
+fn doorway_fits() bool {
+	return app.settings.skin == 'lamp' && cur().shown().len < 2 && C.gtk_widget_get_allocated_width(app.stack) >= door_wide + 32
+		&& C.gtk_widget_get_allocated_height(app.stack) >= door_top + door_high + 40
+}
+
+fn place_doorway() {
+	on := doorway_fits()
+	C.gtk_widget_set_visible(app.doorway, gb(on))
+	C.gtk_widget_set_margin_top(app.tiles, if on { 32 } else { 184 })
+}
+
+fn on_doorway_draw(w voidptr, cr voidptr, _ voidptr) int {
+	C.search_doorway(w, cr, door_wide, gb(is_dark()))
+	return 1
+}
+
+// The cards over the page keep inside it when the window is a small one.
+fn on_stage_size(_ voidptr, _ voidptr, _ voidptr) {
+	wide, high := C.gtk_widget_get_allocated_width(app.stack), C.gtk_widget_get_allocated_height(app.stack)
+	if wide != app.stage_wide || high != app.stage_high {
+		app.stage_wide, app.stage_high = wide, high
+		C.g_idle_add(on_stage_sized, unsafe { nil })
+	}
+}
+
+fn on_stage_sized(_ voidptr) int {
+	C.gtk_widget_set_size_request(app.panel, math.max(200, math.min(620, app.stage_wide - 32)), math.max(160, math.min(520, app.stage_high - 80)))
+	place_field()
+	return 0
 }
 
 fn field_close() {
@@ -198,6 +249,9 @@ fn refresh(text string, fresh bool) {
 	}
 	C.gtk_widget_show_all(app.hits)
 	C.gtk_widget_set_visible(app.hits, gb(children_of(app.hits).len > 0))
+	// The suggestions open where the tiles are.
+	C.gtk_widget_set_child_visible(app.tiles, gb(children_of(app.hits).len == 0))
+	C.gtk_widget_queue_draw(app.wall)
 	app.hit_list = hits
 	if app.mode == .tabs {
 		pick_hit(0)

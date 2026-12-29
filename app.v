@@ -76,6 +76,7 @@ struct Pending {
 	host string
 	user string
 	pass string
+	at   string // the site as it is, http and port included
 }
 
 // Persistent non-intrusive pending password save/update indicator that survives navigation.
@@ -204,15 +205,32 @@ mut:
 	offer_do        fn () = unsafe { nil } // what the offer's button does
 	passkey         &PasskeyAsk = unsafe { nil } // a page waiting for a passkey
 	passkey_card    voidptr
+	passkey_waits   map[string]&PasskeyAsk // by tab: a page's request that waits for a passkey picked under its field
 	passkey_code    string // what only the top frame of `passkey_code_tab` was told
 	passkey_code_tab u64
 	passkey_code_url string
 	jobs            []&Job // password-manager calls under way
 	vault_items     map[string][]Item // what a password manager's app listed for each tab's site
+	vault_by        string            // whose list is being answered: '' the manager in use, 'second' or 'own' (keeper_as)
+	vault_used      []string          // the one in use, meanwhile: passwords, password_app
+	vault_items_by  map[string]string // which of them vault_items came from
+	vault_lent      map[string]string // a password filled in from one of the other two, by tab
 	vault_last_user map[string]string // tab_id -> "host\tuser" used on step 1 for 2FA prioritization
 	bw_factors      []int  // the two-factor ways the Bitwarden server takes, while it waits for a code
 	bw_pass         string // the master password while it does, forgotten once signed in or refused
 	bw_busy         bool
+	sync_at         int // the sync place Settings shows, 0 the first
+	sync_draft      ?SyncPlace
+	sync_say        string
+	sync_saving     bool
+	sync_running    bool
+	sync_last       u64
+	sync_waits      int
+	bring           ?Bring
+	doorway         voidptr // the lamp's, on a blank tab
+	stage_wide      int
+	stage_high      int
+	near            []Near // other browsers' bookmarks on this computer
 	bw_say          string // how signing in or unlocking stands, said under its boxes
 	clip_pass       string
 	blur_region     []i64
@@ -276,6 +294,8 @@ mut:
 	set_nav         voidptr
 	set_body        voidptr
 	set_find        voidptr
+	asking      int // the file windows open now
+	save_answer string // the self-test's answer to where a download goes: a path, or 'cancel'
 	set_section     string
 	core            CoreLib
 	set_soon        bool
@@ -458,6 +478,11 @@ fn build() {
 	says(dl_door, 'tooltip-text', 'Downloads')
 	part_name(dl_door, 'dl-door')
 	C.gtk_box_pack_end(foot, dl_door, 0, 0, 0)
+	bm_door := icon_button('bookmark', 15, 'door')
+	says(bm_door, 'tooltip-text', 'Bookmarks')
+	part_name(bm_door, 'bm-door')
+	C.gtk_box_pack_end(foot, bm_door, 0, 0, 0)
+	connect(bm_door, 'clicked', on_bm_door, unsafe { nil })
 	app.ext_bar = hbox(2)
 	C.gtk_box_pack_end(foot, app.ext_bar, 0, 0, 0)
 	C.gtk_box_pack_end(side, foot, 0, 0, 0)
@@ -479,6 +504,22 @@ fn build() {
 	strip_rest := C.gtk_event_box_new()
 	pack(app.strip, strip_rest, true, 0)
 	pack(app.strip, helm(), false, 0)
+	// With the tabs across the top there is no column, and these are in its foot.
+	for d in [['bookmark', 'Bookmarks'], ['download', 'Downloads'], ['key', 'Passwords'], ['puzzle', 'Extensions'], ['settings', 'Settings']] {
+		b := icon_button(d[0], 16, 'door')
+		add_class(b, 'helm')
+		says(b, 'tooltip-text', d[1])
+		part_name(b, 'top-' + d[1].to_lower())
+		C.gtk_widget_set_valign(b, C.GTK_ALIGN_CENTER)
+		connect(b, 'clicked', match d[0] {
+			'bookmark' { on_bm_door }
+			'download' { on_dl_door }
+			'key' { on_pw_door }
+			'puzzle' { on_ext_door }
+			else { on_door }
+		}, unsafe { nil })
+		pack(app.strip, b, false, 2)
+	}
 	C.gtk_widget_set_no_show_all(app.strip, 1)
 	pack(page_side, app.strip, false, 0)
 	// Over an extension's store page: in the layout above the page, never over it.
@@ -531,20 +572,37 @@ fn build() {
 	C.gtk_container_add(app.hall, app.sheet)
 	pack(page_side, app.hall, true, 0)
 
+	app.doorway = C.gtk_drawing_area_new()
+	C.gtk_widget_set_has_window(app.doorway, 0)
+	// It is drawn in the middle of what width there is, so it never holds the window wide.
+	C.gtk_widget_set_size_request(app.doorway, -1, door_high)
+	C.gtk_widget_set_margin_top(app.doorway, door_top)
+	C.gtk_widget_set_no_show_all(app.doorway, 1)
+	part_name(app.doorway, 'doorway')
+	connect(app.doorway, 'draw', on_doorway_draw, unsafe { nil })
+	pack(app.wall, app.doorway, false, 0)
+	connect(app.stack, 'size-allocate', on_stage_size, unsafe { nil })
+
 	// The Home tiles, on a blank tab under where the field sits.
 	app.tiles = C.gtk_flow_box_new()
 	add_class(app.tiles, 'tiles')
 	C.gtk_flow_box_set_selection_mode(app.tiles, C.GTK_SELECTION_NONE)
 	// Six to a line at the least too: one to a line would make the window that much taller.
-	C.gtk_flow_box_set_min_children_per_line(app.tiles, 6)
+	C.gtk_flow_box_set_min_children_per_line(app.tiles, 1)
 	C.gtk_flow_box_set_max_children_per_line(app.tiles, 6)
 	C.gtk_flow_box_set_homogeneous(app.tiles, 1)
 	C.gtk_flow_box_set_column_spacing(app.tiles, 10)
 	C.gtk_flow_box_set_row_spacing(app.tiles, 10)
 	C.gtk_widget_set_halign(app.tiles, C.GTK_ALIGN_CENTER)
 	C.gtk_widget_set_margin_top(app.tiles, 184)
+	C.gtk_widget_set_margin_bottom(app.tiles, 16)
+	C.gtk_widget_set_valign(app.tiles, C.GTK_ALIGN_START)
 	C.gtk_widget_set_no_show_all(app.tiles, 1)
-	pack(app.wall, app.tiles, false, 0)
+	// In a small window they wrap, and scroll when there is more than the page holds.
+	tiles := C.gtk_scrolled_window_new(unsafe { nil }, unsafe { nil })
+	C.gtk_scrolled_window_set_policy(tiles, C.GTK_POLICY_EXTERNAL, C.GTK_POLICY_AUTOMATIC)
+	C.gtk_container_add(tiles, app.tiles)
+	pack(app.wall, tiles, true, 0)
 
 	// The peek: a page over the page (Peek.swift). Under the field and the cards.
 	app.peek_card = vbox(0)
@@ -630,6 +688,7 @@ fn build() {
 	find_prev := icon_button('up', 14, 'findprev')
 	find_next := icon_button('down', 14, 'findnext')
 	find_done := icon_button('close', 14, 'finddone')
+	part_name(app.find, 'find-bar')
 	pack(app.find, find_prev, false, 0)
 	pack(app.find, find_next, false, 0)
 	pack(app.find, find_done, false, 0)
@@ -710,6 +769,7 @@ fn build() {
 	connect(dl_door, 'clicked', on_dl_door, unsafe { nil })
 	connect(app.frame, 'notify::position', on_frame_moved, unsafe { nil })
 	connect(offer_no, 'clicked', on_offer_no, unsafe { nil })
+	connect(C.gtk_settings_get_default(), 'notify::gtk-theme-name', on_desktop_theme, unsafe { nil })
 	connect(app.offer_yes, 'clicked', on_offer_yes, unsafe { nil })
 	field_wire()
 	wire_find(find_prev, find_next, find_done)
@@ -918,6 +978,11 @@ fn on_delete(_ voidptr, _ voidptr, _ voidptr) int {
 }
 
 fn on_destroy(_ voidptr, _ voidptr) {
+	// A file window still open waits in a loop of its own, and the process with it.
+	// All is saved by now (on_delete), and GTK aborts when a portal's window is closed from here.
+	if app.asking > 0 {
+		exit(0)
+	}
 	C.gtk_main_quit()
 }
 
@@ -933,6 +998,7 @@ fn on_sleep_tick(_ voidptr) int {
 	sleep_idle()
 	mcp_cleanup_idle_tabs()
 	passwords_watch()
+	maybe_auto_sync()
 	return 1
 }
 
@@ -1037,6 +1103,9 @@ fn save_soon() {
 }
 
 fn on_save(_ voidptr) int {
+	if app.sync_saving {
+		return 1
+	}
 	save_now()
 	return 0
 }
@@ -1049,7 +1118,7 @@ fn save_now() {
 	save('closed-tabs.json', closed_for_disk(app.closed))
 	save('bookmarks.json', app.bookmarks)
 	save('hidden.json', app.hidden)
-	save('downloads.json', downloads_for_disk(app.downloads))
+	save('downloads.json', downloads_for_disk(app.downloads, app.settings.download_forget))
 }
 
 fn on_any_press(_ voidptr, _ int, _ f64, _ f64, _ voidptr) {
@@ -1068,8 +1137,8 @@ fn apply_theme() {
 	dark := is_dark()
 	C.search_set_prefers_dark(gb(dark))
 	// Settings' quiet text: light.css's @muted is 3.3:1 on white, Settings wants 4.5:1.
-	css := (if dark { dark_css } else { light_css }) + '\n@define-color setmuted ' +
-		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n@define-color danger ' +
+	css := (if dark { dark_css } else { light_css }) + '\n@define-color accent #16697A;\n@define-color setmuted ' +
+		(if dark { '@muted' } else { '#6e6e6e' }) + ';\n' + skin_css(dark) + '@define-color danger ' +
 		(if dark { '#f28b82' } else { '#c5221f' }) + ';\n@define-color warn ' + (if dark { '#e8b36a' } else { '#8a5000' }) + ';\n' + style_css.replace('Cantarell,', script_fonts()) + more_css() + ext_css +
 		glass_css(dark) + card_css(dark)
 	C.gtk_css_provider_load_from_data(app.css, cs(css), css.len, unsafe { nil })
@@ -1085,6 +1154,72 @@ fn apply_theme() {
 	dusk_all()
 }
 
+// The colours over the shared ones: the lamp's, as the phones have them (Look.kt), or the desktop theme's own.
+fn skin_css(dark bool) string {
+	skin := app.settings.skin
+	if skin == 'lamp' {
+		c := if dark {
+			['#122a2e', '#e8efed', '#a3b8b5', '#35585d', '#35585d', '#254a50', '#173438', '#0e1f22', '#82c0cc']
+		} else {
+			['#fbf8f1', '#10312a', '#4c5f58', '#d6c8a8', '#ded2b8', '#e9dfca', '#f6f0e3', '#f3ebd9', '#0f3d33']
+		}
+		mut css := ''
+		for i, name in ['ground', 'ink', 'muted', 'faint', 'hairline', 'wash', 'hover', 'frame', 'accent'] {
+			css += '@define-color ${name} ${c[i]};\n'
+		}
+		return css + '@define-color setmuted @muted;\n'
+	}
+	if skin != 'desktop' {
+		return ''
+	}
+	ctx := C.gtk_widget_get_style_context(app.window)
+	base, ink, frame, accent := C.GdkRGBA{}, C.GdkRGBA{}, C.GdkRGBA{}, C.GdkRGBA{}
+	if C.gtk_style_context_lookup_color(ctx, c'theme_base_color', &base) == 0
+		|| C.gtk_style_context_lookup_color(ctx, c'theme_text_color', &ink) == 0
+		|| C.gtk_style_context_lookup_color(ctx, c'theme_bg_color', &frame) == 0
+		|| C.gtk_style_context_lookup_color(ctx, c'theme_selected_bg_color', &accent) == 0 {
+		return ''
+	}
+	// A theme with no dark (or light) side of its own, or words too faint to read: the greys.
+	if (light_of(base) < 0.4) != dark || contrast(base, ink) < 7 {
+		return ''
+	}
+	return '@define-color ground ${hex(base)};
+@define-color ink ${hex(ink)};
+@define-color frame ${hex(frame)};
+@define-color accent ${hex(accent)};
+@define-color muted mix(${hex(ink)}, ${hex(base)}, 0.28);
+@define-color setmuted @muted;
+@define-color faint mix(${hex(base)}, ${hex(ink)}, 0.26);
+@define-color hairline mix(${hex(base)}, ${hex(ink)}, 0.14);
+@define-color wash mix(${hex(base)}, ${hex(ink)}, 0.10);
+@define-color hover mix(${hex(base)}, ${hex(ink)}, 0.05);
+'
+}
+
+fn on_desktop_theme(_ voidptr, _ voidptr, _ voidptr) {
+	if app.settings.skin == 'desktop' {
+		apply_theme()
+	}
+}
+
+fn hex(c C.GdkRGBA) string {
+	return '#${int(c.red * 255 + 0.5):02x}${int(c.green * 255 + 0.5):02x}${int(c.blue * 255 + 0.5):02x}'
+}
+
+// How light a colour is to the eye, and how far two are apart (WCAG).
+fn light_of(c C.GdkRGBA) f64 {
+	part := fn (v f64) f64 {
+		return if v <= 0.03928 { v / 12.92 } else { math.pow((v + 0.055) / 1.055, 2.4) }
+	}
+	return 0.2126 * part(c.red) + 0.7152 * part(c.green) + 0.0722 * part(c.blue)
+}
+
+fn contrast(a C.GdkRGBA, b C.GdkRGBA) f64 {
+	x, y := light_of(a), light_of(b)
+	return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05)
+}
+
 // What shared/style.css has no rules for yet: the 52 px band and its doors, group headings
 // and colours, the places a carried tab can be let go, the peek, the tiles, a column on the right.
 fn more_css() string {
@@ -1095,8 +1230,8 @@ box.helm { margin-left: 6px; }
 button.door.helm { min-width: 24px; min-height: 24px; }
 button.door.helm:hover { color: @ink; }
 button.door.pinned { background-color: @wash; color: @ink; }
-button.door.has-pending { color: #16697A; }
-button.door.has-pending:hover { color: #16697A; }
+button.door.has-pending { color: @accent; }
+button.door.has-pending:hover { color: @accent; }
 button.door.expand { min-width: 36px; min-height: 28px; margin: 2px 0 8px 0; border-radius: 8px; }
 button.door.expand:hover { color: @ink; }
 .edge-pill { min-width: 3px; min-height: 36px; border-radius: 99px; background-color: alpha(@muted, 0.30); }
@@ -1151,6 +1286,12 @@ window.search.maximized paned.frame, window.search.fullscreen paned.frame { bord
   background-color: @wash; color: @ink; font-size: 12.5px;
 }
 .chip.group { min-height: 28px; padding: 0 8px 0 11px; margin-right: 2px; }
+.card.field.indoors { background-color: #f3e5c8; border-color: #f3e5c8; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
+.card.field.indoors entry, .card.field.indoors label { color: #10312a; caret-color: #10312a; }
+.card.field.indoors label.sub { color: #4c5f58; }
+.card.field.indoors entry selection { background-color: #d6c8a8; color: #10312a; }
+.card.field.indoors .hits { background: none; }
+.card.field.indoors .hits row:selected, .card.field.indoors .hits row:hover { background-color: #e3d3b0; }
 label.dot { min-width: 8px; min-height: 8px; border-radius: 50%; font-size: 1px; padding: 0; }
 .rows row:drop(active) { box-shadow: inset 0 2px 0 @muted; }
 .rows row.after:drop(active) { box-shadow: inset 0 -2px 0 @muted; }
@@ -1221,7 +1362,7 @@ entry.tileadd {
   min-width: 40px; min-height: 22px; padding: 0; border: none; border-radius: 12px;
   background-image: none; background-color: @faint; box-shadow: none; color: transparent; font-size: 0;
 }
-.card switch:checked { background-color: #16697A; }
+.card switch:checked { background-color: @accent; }
 .card switch slider {
   min-width: 18px; min-height: 18px; margin: 2px; padding: 0; border: none; border-radius: 50%;
   background-image: none; background-color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -1474,6 +1615,9 @@ window.search, window.search .frame { background-color: transparent; }
 button.pin { background-color: alpha(@ink, 0.045); }
 button.pin:hover, button.pin.live { background-color: alpha(@ink, 0.075); }
 .side button.door:hover { background-color: alpha(@ink, 0.04); }
+/* What shows through can be any shade: the quiet words are nearer the ink here than on a plain ground. */
+.side button.door:not(.has-pending), .side button.newtab, .side button.newtab label, .side .rows row.group label.title { color: alpha(@ink, 0.74); }
+.side button.door:not(.has-pending):hover, .side button.newtab:hover label { color: @ink; }
 '
 }
 
@@ -2352,6 +2496,10 @@ fn show_tab(id u64) {
 		virtual_type_cancel(true)
 	}
 	was_blank := (tab(prev_id) or { &Tab{} }).url == ''
+	// What was looked for is on the page left behind.
+	if id != prev_id {
+		close_find()
+	}
 	// A tab is last used when it is left, not when it was opened (a second less, so the one now in front is first).
 	if id != prev_id {
 		if mut left := tab(prev_id) {
