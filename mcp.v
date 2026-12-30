@@ -14,7 +14,7 @@ import time
 import x.json2
 
 const mcp_protocol_version = '2024-11-05'
-const mcp_server_version = '0.4.5'
+const mcp_server_version = '0.4.6'
 
 // What About says after the version: nothing for a release, which GitHub builds from a tag; for every other build that
 // it is a trial, and the day it was made.
