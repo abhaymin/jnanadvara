@@ -258,6 +258,13 @@ fn test_step() {
 		'vault' {
 			vault_message(id, rest)
 		}
+		// The tab in front is an agent's, as if it had opened it.
+		'agent' {
+			if mut mine := tab(id) {
+				mine.agent_owned = true
+				mine.human_took_over = false
+			}
+		}
 		// pageclick <x> <y>: a real click at that point of the page in front, in its own pixels.
 		'pageclick' {
 			at := rest.fields().map(it.f64())

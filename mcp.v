@@ -832,7 +832,10 @@ fn mcp_dispatch_tool(tool string, args map[string]json2.Any, done fn (bool, stri
 				done(false, err)
 				return
 			}
+			// The tab that comes forward was brought by the agent, not by the person.
+			app.mcp_navigating = true
 			close_tab(id)
+			app.mcp_navigating = false
 			agent_bar_update()
 			done(true, json2.encode({
 				'closed': json2.Any(i64(id))
