@@ -910,7 +910,7 @@ fn virtual_type_start(id u64, url string, secret string, user string, mode strin
 		lent(id, secret)
 	}
 	t := tab(id) or { return }
-	if t.agent_owned {
+	if t.agent_owned && !t.human_took_over {
 		show_note('Virtual typing is disabled on agent-controlled tabs')
 		return
 	}
@@ -1017,7 +1017,7 @@ fn on_vtype_tick(data voidptr) int {
 	}
 	overlay_open := visible(app.field) || visible(app.panel) || visible(app.passkey_card)
 	if C.gtk_window_is_active(app.window) == 0 || active_id() != t_id || overlay_open
-		|| t.agent_owned || page_origin(t.loaded) != app.vtype.origin {
+		|| (t.agent_owned && !t.human_took_over) || page_origin(t.loaded) != app.vtype.origin {
 		virtual_type_cancel(true)
 		return 0
 	}

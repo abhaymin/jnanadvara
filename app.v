@@ -2511,6 +2511,10 @@ fn show_tab(id u64) {
 	s.active = id
 	in_split := s.split_at(id) >= 0
 	mut t := tab(id) or { return }
+	// Brought to the front by the person (a click, a key), not by the agent: theirs from now on.
+	if t.agent_owned && !app.mcp_navigating {
+		t.human_took_over = true
+	}
 	t.used = now()
 	// The field a blank tab was showing doesn't follow to a tab with a page.
 	if t.url != '' && app.mode == .address && (entry_text(app.entry) == '' || was_blank) {
